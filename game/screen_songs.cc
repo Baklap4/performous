@@ -288,7 +288,7 @@ void ScreenSongs::drawMultimedia() {
 		}
 		if (m_video.get()) {
 			m_video->renderBackdrop(window);  // Black out the background in letterbox gaps
-			m_video->render(window, time);
+			m_video->render(window, time, 1.0f);
 		}
 	}
 	if (!m_jukebox) {

@@ -177,9 +177,18 @@ OpenGLText TextRenderer::render(std::string const& text, TextStyle const& style,
 	  cairo_surface_destroy);
 	std::shared_ptr<cairo_t> dc(cairo_create(surface.get()), cairo_destroy);
 	// Keep things sharp and fast, we scale with OpenGL anyway...
-	cairo_set_antialias(dc.get(), CAIRO_ANTIALIAS_FAST);
+	cairo_set_antialias(dc.get(), CAIRO_ANTIALIAS_BEST);
 	cairo_push_group_with_content (dc.get(), CAIRO_CONTENT_COLOR_ALPHA);
 	cairo_set_operator(dc.get(),CAIRO_OPERATOR_SOURCE);
+	// Drop shadow, drawn first so that the text covers it
+	if (style.shadow_col.a > 0.0f) {
+		cairo_set_source_rgba(dc.get(), style.shadow_col.r, style.shadow_col.g, style.shadow_col.b, style.shadow_col.a);
+		cairo_move_to(dc.get(), 0.5f * border + style.shadow_offset_x, 0.5f * border + style.shadow_offset_y);
+		pango_cairo_update_layout(dc.get(), layout.get());
+		pango_cairo_layout_path(dc.get(), layout.get());
+		cairo_fill(dc.get());
+	}
+	cairo_new_path(dc.get());
 	// Add Pango line and path to proper position on the DC
 	cairo_move_to(dc.get(), 0.5f * border, 0.5f * border);  // Margins needed for border stroke to fit in
 	pango_cairo_update_layout(dc.get(), layout.get());

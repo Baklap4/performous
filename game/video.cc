@@ -110,10 +110,8 @@ void Video::prepare(double time) {
 	}
 }
 
-void Video::render(Window& window, double time) {
-	time += m_videoGap;
-	double tdist = std::abs(m_textureTime - time);
-	m_alpha.setTarget(!m_texture.empty() && tdist < 0.4 ? 1.2f : -0.5f);
+void Video::render(Window& window, double /*time*/, float opacity) {
+	m_alpha.setTarget(m_texture.empty() ? -0.5f : opacity);
 	float alpha = static_cast<float>(clamp(m_alpha.get()));
 	if (alpha == 0.0f) return;
 	ColorTrans c(window, Color::alpha(alpha));

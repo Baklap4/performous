@@ -13,7 +13,7 @@ class Video {
 	Video(fs::path const& videoFile, double videoGap = 0.0);
 	~Video();
 	void prepare(double time);  ///< Load the current video frame into a texture
-	void render(Window&, double time);  ///< Render the prepared video frame
+	void render(Window&, double time, float opacity);  ///< Render the prepared video frame
 	void renderBackdrop(Window&) const;  ///< Black out the background behind the video, fading with it, so it does not show in letterbox gaps
 	/// returns Dimensions of video clip
 	Dimensions const& dimensions() const { return m_texture.dimensions; }
