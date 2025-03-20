@@ -1,6 +1,7 @@
 #include "songparserfactory.hh"
 
 #include "song.hh"
+#include "songparser-ass.hh"
 #include "songparser-ini.hh"
 #include "songparser-sm.hh"
 #include "songparser-txt.hh"
@@ -49,6 +50,10 @@ std::unique_ptr<ISongParser> SongParserFactory::create(Song& song) const {
 	if (IniSongParser::check(utf8)) {
 		song.type = Song::Type::INI;
 		return std::make_unique<IniSongParser>(utf8);
+	}
+	if (AssSongParser::check(utf8)) {
+		song.type = Song::Type::ASS;
+		return std::make_unique<AssSongParser>(utf8);
 	}
 	throw SongParserException(song, "Does not look like a song file (wrong header)");
 }

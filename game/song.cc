@@ -31,7 +31,7 @@ Song::Song(nlohmann::json const& song)
 	folderMtime = getJsonEntry<std::int64_t>(song, "folderMtime").value_or(0);
 	filesMtime = getJsonEntry<std::int64_t>(song, "filesMtime").value_or(0);
 	auto const cachedType = getJsonEntry<int>(song, "type").value_or(0);
-	if (cachedType >= static_cast<int>(Type::NONE) && cachedType <= static_cast<int>(Type::SM)) type = static_cast<Type>(cachedType);
+	if (cachedType >= static_cast<int>(Type::NONE) && cachedType <= static_cast<int>(Type::ASS)) type = static_cast<Type>(cachedType);
 	artist = getJsonEntry<std::string>(song, "artist").value_or("");
 	title = getJsonEntry<std::string>(song, "title").value_or("");
 	language = getJsonEntry<std::string>(song, "language").value_or("");
