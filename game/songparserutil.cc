@@ -283,11 +283,11 @@ namespace SongParserUtil {
 		}
 	}
 
-	void parseSong(Song& song, std::function<void(Song&)> const& parseHeader, std::function<void(Song&)> const& parseNotes, bool midiHeader) {
+	void parseSong(Song& song, std::function<void(Song&)> const& parseHeader, std::function<void(Song&)> const& parseNotes, bool midiHeader, bool guess) {
 		bool headerAlreadyParsed = song.loadStatus == Song::LoadStatus::HEADER;
 		if (!headerAlreadyParsed) parseHeader(song);
 
-		guessFiles(song);
+		if (guess) guessFiles(song);
 
 		if (headerAlreadyParsed) {
 			if (!song.m_bpms.empty()) {

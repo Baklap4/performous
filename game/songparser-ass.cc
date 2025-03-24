@@ -16,13 +16,18 @@
 
 using namespace SongParserUtil;
 
+namespace {
+	/// kara.moe tag files by the first 8 characters of their id; built once, as there are thousands
+	std::unordered_map<std::string, fs::path> assTagsFileIndex;
+}
+
 AssSongParser::AssSongParser(std::string) {}  // The notes pass reads the file itself
 
 void AssSongParser::parse(Song& song) {
 	try {
 		SongParserUtil::parseSong(song,
 			[this](Song& s) { assParseMetadata(s); },
-			[this](Song& s) { assParse(s); SongParserUtil::finalize(s, 0, 0, 0.0); });
+			[this](Song& s) { assParse(s); SongParserUtil::finalize(s, 0, 0, 0.0); }, false, false);
 	}
 	catch (SongParserException&) {
 		throw;
@@ -43,6 +48,22 @@ struct Syllable {
     std::string syllable;
 };
 
+void AssSongParser::buildFileIndex(const fs::path& directory) {
+    std::unordered_map<std::string, fs::path> fileIndex;
+
+    for (const auto& entry : fs::directory_iterator(directory, fs::directory_options::skip_permission_denied)) {
+        if (entry.is_regular_file()) {
+            std::string filename = entry.path().filename().string();
+            size_t firstDot = filename.find('.');
+            if (firstDot == std::string::npos || firstDot + 9 > filename.size()) continue;
+            std::string guidPrefix = std::string(filename.substr(firstDot + 1, 8));
+            fileIndex[guidPrefix] = entry.path();
+        }
+    }
+
+    assTagsFileIndex = fileIndex;
+}
+
 void AssSongParser::assParseMetadata(Song& song) {
     // Determine starting path (lyrics folder which contains the ass files.)
     auto filePath = song.filename;
@@ -60,6 +81,10 @@ void AssSongParser::assParseMetadata(Song& song) {
     auto tagsPath = parentPath / "tags";
     auto languageTagsPath = parentPath / "language-tags";
 
+    if (assTagsFileIndex.empty())
+    {
+        buildFileIndex(tagsPath);
+    }
     // Read metadata file.
     nlohmann::json jsonData;
     std::ifstream file(metadataPath);
@@ -105,7 +130,12 @@ void AssSongParser::assParseMetadata(Song& song) {
         {
             auto singerGroupIdstr = singerGroupId.get<std::string>();
             auto singerGroupIdStrFirstChunk = singerGroupIdstr.substr(0, 8);
-            auto tagFilePath(findFileWithGuidSubstring(tagsPath, singerGroupIdStrFirstChunk));
+
+            auto it = assTagsFileIndex.find(singerGroupIdStrFirstChunk);
+            if (it == assTagsFileIndex.end()) {
+                continue;
+            }
+            fs::path tagFilePath = it->second;
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
@@ -145,7 +175,11 @@ void AssSongParser::assParseMetadata(Song& song) {
         {
 			auto singerIdstr = singerId.get<std::string>();
             auto singerIdStrFirstChunk = singerIdstr.substr(0, 8);
-            auto tagFilePath(findFileWithGuidSubstring(tagsPath, singerIdStrFirstChunk));
+            auto it = assTagsFileIndex.find(singerIdStrFirstChunk);
+            if (it == assTagsFileIndex.end()) {
+                continue;
+            }
+            fs::path tagFilePath = it->second;
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
@@ -185,7 +219,11 @@ void AssSongParser::assParseMetadata(Song& song) {
         {
             auto franchiseIdstr = franchiseId.get<std::string>();
             auto franchiseIdStrFirstChunk = franchiseIdstr.substr(0, 8);
-            auto tagFilePath(findFileWithGuidSubstring(tagsPath, franchiseIdStrFirstChunk));
+            auto it = assTagsFileIndex.find(franchiseIdStrFirstChunk);
+            if (it == assTagsFileIndex.end()) {
+                continue;
+            }
+            fs::path tagFilePath = it->second;
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
@@ -225,7 +263,11 @@ void AssSongParser::assParseMetadata(Song& song) {
             {
                 auto serieIdstr = serieId.get<std::string>();
                 auto serieIdStrFirstChunk = serieIdstr.substr(0, 8);
-                auto tagFilePath(findFileWithGuidSubstring(tagsPath, serieIdStrFirstChunk));
+                auto it = assTagsFileIndex.find(serieIdStrFirstChunk);
+                if (it == assTagsFileIndex.end()) {
+                    continue;
+                }
+                fs::path tagFilePath = it->second;
 
                 nlohmann::json tagData;
                 std::ifstream tagFile(tagFilePath);
@@ -259,6 +301,7 @@ void AssSongParser::assParseMetadata(Song& song) {
         }
     if (artist.empty()) {
         artist = "N/A";
+        std::clog << "songparse/notice: Artist not found for " << song.title << " Ass: " << song.filename << std::endl;
     }
 
     std::string language;
@@ -270,7 +313,11 @@ void AssSongParser::assParseMetadata(Song& song) {
         {
             auto singerIdstr = singerId.get<std::string>();
             auto singerIdStrFirstChunk = singerIdstr.substr(0, 8);
-            auto tagFilePath(findFileWithGuidSubstring(tagsPath, singerIdStrFirstChunk));
+            auto it = assTagsFileIndex.find(singerIdStrFirstChunk);
+            if (it == assTagsFileIndex.end()) {
+                continue;
+            }
+            fs::path tagFilePath = it->second;
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
