@@ -14,25 +14,25 @@
     The autocomplete makes use of the TypeAhead library.
 */
 $("#search-tab").click(function (){
-    $.get("api/getDataBase.json?sort=artist&order=ascending", function (data) {
-        var database = data;
-        var input = $("#search-field");
-        input.typeahead({
-            source: database,
-            autoSelect: false,
-            items: 10,
-            select: function (e) {
-                var val = this.$menu.find(".active").data("value");
-                if(val) {
-                    addSong(JSON.stringify(val));
-                    $("#search-field").val("");
-                } else {
-                    $("#search-database").click();
-                    $(".typeahead.dropdown-menu").hide();
-                }
-            }
-        });
-    });
+    //$.get("api/getDataBase.json?sort=artist&order=ascending", function (data) {
+    //    var database = data;
+    //    var input = $("#search-field");
+    //    input.typeahead({
+    //        source: database,
+    //        autoSelect: false,
+    //        items: 10,
+    //        select: function (e) {
+    //            var val = this.$menu.find(".active").data("value");
+    //            if(val) {
+    //                addSong(JSON.stringify(val));
+    //                $("#search-field").val("");
+    //            } else {
+    //                $("#search-database").click();
+    //                $(".typeahead.dropdown-menu").hide();
+    //            }
+    //        }
+    //    });
+    //});
 });
 
 /*

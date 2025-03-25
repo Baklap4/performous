@@ -164,8 +164,20 @@ $(function () {
     if (songObject.Tags && songObject.Tags.length > 1) {
         $("#playlist-song-modal-body #modal-tags-div").show();
         $("#playlist-song-modal-body #modal-tags-value").text(songObject.Tags);
+        $("#playlist-song-modal-body #modal-tags-value").attr('title', songObject.Tags);
     } else {
         $("#playlist-song-modal-body #modal-tags-div").hide();
+    }
+
+    /*
+        If our song contains a year show it.
+        Else hide the complete div.
+    */
+    if (songObject.Tags && songObject.Tags.length > 1) {
+        $("#playlist-song-modal-body #modal-year-div").show();
+        $("#playlist-song-modal-body #modal-year-value").text(songObject.Year);
+    } else {
+        $("#playlist-song-modal-body #modal-year-div").hide();
     }
 
     /*

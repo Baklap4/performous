@@ -232,6 +232,7 @@ void RequestHandler::handleGetCurrentPlaylist(const httplib::Request&, httplib::
 		songObject["ProvidedBy"] = song->providedBy;
 		songObject["Comment"] = song->comment;
 		songObject["Tags"] = song->tags;
+		songObject["Year"] = std::to_string(song->year);
 		jsonRoot.push_back(std::move(songObject));
 	}
 	replyJson(res, jsonRoot);
@@ -368,6 +369,7 @@ nlohmann::json RequestHandler::songToJson(const Song& song, bool includeName) {
 	songObject["ProvidedBy"] = song.providedBy;
 	songObject["Comment"] = song.comment;
 	songObject["Tags"] = song.tags;
+	songObject["Year"] = std::to_string(song.year);
 	return songObject;
 }
 
@@ -392,6 +394,8 @@ std::shared_ptr<Song> RequestHandler::getSongFromJson(const nlohmann::json& doc)
 	const std::string creator = get("Creator");
 	const std::string providedBy = get("ProvidedBy");
 	const std::string comment = get("Comment");
+	const std::string tags = get("Tags");
+	const std::string year = get("Year");
 
 	for (size_t i = 0; i < m_songs.size(); i++) {
 		if (m_songs[i]->title == title &&
@@ -400,6 +404,8 @@ std::shared_ptr<Song> RequestHandler::getSongFromJson(const nlohmann::json& doc)
 			m_songs[i]->language == language &&
 			m_songs[i]->creator == creator &&
 			m_songs[i]->providedBy == providedBy &&
+			m_songs[i]->tags == tags &&
+			std::to_string(m_songs[i]->year) == year &&
 			m_songs[i]->comment == comment) {
 			SpdLogger::info(LogSystem::WEBSERVER, "Found requested song, {} - {}", m_songs[i]->artist, m_songs[i]->title);
 			return m_songs[i];
@@ -460,7 +466,8 @@ std::vector<std::string> RequestHandler::getTranslationKeys() {
 		translate_noop("Successfully added song to the playlist."),
 		translate_noop("Failed adding song to the playlist!"),
 		translate_noop("No songs found with current filter."),
-		translate_noop("Has error")
+		translate_noop("Has error"),
+		translate_noop("Tags")
 	};
 
 	return translationKeys;

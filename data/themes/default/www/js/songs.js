@@ -6,7 +6,7 @@
 /*
     Builds the metadata string for a song row.
     This function is used in 'search.js' and 'playlist.js' to display consistent song metadata.
-    It returns a string containing language, edition, providedBy, comment, and tags.
+    It returns a string containing language, edition, providedBy, comment, tags, and year.
 */
 function buildSongMeta(songObject) {
     var meta = "";
@@ -15,6 +15,7 @@ function buildSongMeta(songObject) {
     meta += songObject.ProvidedBy.length > 0 ? " | " + escapeHtml(songObject.ProvidedBy) : "";
     meta += songObject.Comment.length > 0 ? " | " + escapeHtml(songObject.Comment) : "";
     meta += songObject.Tags.length > 0 ? " | " + escapeHtml(songObject.Tags) : "";
+    meta += songObject.Year.length > 0 ? " | " + escapeHtml(songObject.Year) : "";
     return meta;
 }
 

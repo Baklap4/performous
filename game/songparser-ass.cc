@@ -481,7 +481,7 @@ void AssSongParser::assParseMetadata(Song& song) {
     {
         song.tags += ", Creditless";
     }
-    song.providedBy = "https://kara.moe";
+    song.providedBy = "Kara.Moe";
     if (year != 0)
     {
         song.year = year;
