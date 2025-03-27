@@ -14,6 +14,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -375,9 +376,15 @@ nlohmann::json RequestHandler::songToJson(const Song& song, bool includeName) {
 
 nlohmann::json RequestHandler::songsToJson() const {
 	nlohmann::json jsonRoot = nlohmann::json::array();
+	std::regex pattern("\"");
+	std::ofstream myfile;
+	myfile.open("database.sql");
 	for (size_t i = 0; i < m_songs.size(); i++) {
 		jsonRoot.push_back(songToJson(*m_songs[i], true));
+		auto sqlIndex = i + 1;
+		myfile << "INSERT INTO `Library` VALUES(" << sqlIndex << ",\"" << std::regex_replace(m_songs[i]->artist, pattern, "\\\"") << "\", \"" << std::regex_replace(m_songs[i]->title, pattern, "\\\"") << "\", \"" << std::regex_replace(m_songs[i]->language, pattern, "\\\"") << "\",\"" << std::regex_replace(m_songs[i]->edition, pattern, "\\\"") << "\",\"" << std::regex_replace(m_songs[i]->creator, pattern, "\\\"") << "\");\n";
 	}
+	myfile.close();
 	return jsonRoot;
 }
 
