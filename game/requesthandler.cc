@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <regex>
@@ -380,9 +381,17 @@ nlohmann::json RequestHandler::songsToJson() const {
 	std::ofstream myfile;
 	myfile.open("database.sql");
 	for (size_t i = 0; i < m_songs.size(); i++) {
-		jsonRoot.push_back(songToJson(*m_songs[i], true));
+		//jsonRoot.push_back(songToJson(*m_songs[i], true));
 		auto sqlIndex = i + 1;
 		myfile << "INSERT INTO `Library` VALUES(" << sqlIndex << ",\"" << std::regex_replace(m_songs[i]->artist, pattern, "\\\"") << "\", \"" << std::regex_replace(m_songs[i]->title, pattern, "\\\"") << "\", \"" << std::regex_replace(m_songs[i]->language, pattern, "\\\"") << "\",\"" << std::regex_replace(m_songs[i]->edition, pattern, "\\\"") << "\",\"" << std::regex_replace(m_songs[i]->creator, pattern, "\\\"") << "\");\n";
+
+		if (i % 10000 == 0) {
+			myfile.flush();
+		}
+		if (myfile.fail()) {
+			std::clog << "webserver/error: Error writing to file at iteration " << i << std::endl;
+			break;
+		}
 	}
 	myfile.close();
 	return jsonRoot;
