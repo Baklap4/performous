@@ -81,7 +81,8 @@ $("#search-database").click(function (e, callback) {
             $.each(database, function (iterator, songObject) {
                 var songMeta = buildSongMeta(songObject);
                 var errorMeta = songObject.HasError ? "⚠️" : "";
-                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + escapeHtml(songObject.Artist) + " - " + escapeHtml(songObject.Title) + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
+                var supportsInstrumentalMeta = songObject.SupportsInstrumental ? "🎸" : "";
+                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + supportsInstrumentalMeta + escapeHtml(songObject.Artist) + " - " + escapeHtml(songObject.Title) + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
                 $("#searched-songs-" + iterator).data("songObject", JSON.stringify(songObject));
             });
 
