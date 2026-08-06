@@ -9,6 +9,7 @@
 #include "unicode.hh"
 #include "util.hh"
 
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 
@@ -18,15 +19,16 @@ std::unique_ptr<ISongParser> SongParserFactory::create(Song& song) const {
 		throw SongParserException(song, "Could not open song file", 0);
 	}
 	// Check the size before reading: any *.txt in the song folders is tried, including huge ones
+	constexpr std::uintmax_t maxSize = 10000000;  // ass files can be quite big.
 	std::error_code ec;
 	auto const fileSize = fs::file_size(song.filename, ec);
-	if (!ec && fileSize > 100000) {
+	if (!ec && fileSize > maxSize) {
 		throw SongParserException(song, "Does not look like a song file (wrong size)");
 	}
 	std::stringstream raw;
 	raw << f.rdbuf();
 	size_t size = raw.str().length();
-	if ((size < 10) || (size > 100000)) {
+	if ((size < 10) || (size > maxSize)) {
 		throw SongParserException(song, "Does not look like a song file (wrong size)");
 	}
 	std::string utf8 = UnicodeUtil::convertToUTF8(raw.str(), song.filename.string());
