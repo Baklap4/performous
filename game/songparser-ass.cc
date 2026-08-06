@@ -497,7 +497,7 @@ void AssSongParser::assParseMetadata(Song& song) {
     }
     if (song.music[TrackName::BGMUSIC].empty() || !fs::exists(song.music[TrackName::BGMUSIC]))
     {
-        song.loadStatus = Song::LoadStatus::ERROR;
+        song.loadStatus = Song::LoadStatus::PARSERERROR;
         std::clog << "songparser/error: Required MP3 '" << song.music[TrackName::BGMUSIC].string() << "' file isn't available." << std::endl;
     }
 
