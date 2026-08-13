@@ -372,7 +372,7 @@ nlohmann::json RequestHandler::songToJson(const Song& song, bool includeName) {
 	songObject["Comment"] = song.comment;
 	songObject["Tags"] = song.tags;
 	songObject["Year"] = std::to_string(song.year);
-	songObject["SupportsInstrumental"] = song.supportsInstrumental();
+	songObject["SupportsInstrumental"] = song.supportsInstrumental;
 	return songObject;
 }
 

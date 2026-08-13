@@ -501,6 +501,15 @@ void AssSongParser::assParseMetadata(Song& song) {
         std::clog << "songparser/error: Required MP3 '" << song.music[TrackName::BGMUSIC].string() << "' file isn't available." << std::endl;
     }
 
+
+    auto instrumental = song.music.find(TrackName::INSTRUMENTAL);
+    auto vocal = song.music.find(TrackName::VOCAL_LEAD);
+
+    song.supportsInstrumental = instrumental != song.music.end() &&
+        vocal != song.music.end() &&
+        fs::exists(instrumental->second) &&
+        fs::exists(vocal->second);
+
 }
 void AssSongParser::assParse(Song& song) {
     // Read the file content

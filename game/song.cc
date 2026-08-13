@@ -55,6 +55,8 @@ Song::Song(nlohmann::json const& song)
 		for (auto const& [track, file]: it->items()) music[track] = fromUtf8(file.get<std::string>());
 	}
 
+	supportsInstrumental = getJsonEntry<bool>(song, "supportsInstrumental").value_or(false);
+
 	// Never load loadStatus as:
 	// FULL - As that is only true after it has been fully parsed. A song loaded
 	//        from cache only ever has the header information at best and should
@@ -116,6 +118,7 @@ nlohmann::json Song::toCacheJson() const {
 		if (!file.empty()) files[track] = toUtf8(file);
 	}
 	if (!files.empty()) json["music"] = std::move(files);
+	if (supportsInstrumental) json["supportsInstrumental"] = true;
 	if (!m_bpms.empty()) {
 		json["bpm"] = 15 / m_bpms.front().step;
 		json["bpmBegin"] = m_bpms.front().begin;
@@ -222,6 +225,8 @@ void Song::collateUpdate() {
 
 	collateByArtist = collateInfo["artist"] + "__" + collateInfo["title"] + "__" + filename.string();
 	collateByArtistOnly = collateInfo["artist"];
+
+	icuString = icu::UnicodeString::fromUTF8(strFull());
 }
 
 bool Song::getNextSection(double pos, SongSection& section) {

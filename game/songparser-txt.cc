@@ -48,6 +48,12 @@ void TxtSongParser::txtParseHeader(Song& song) {
 	std::string line;
 	song.insertVocalTrack(TrackName::VOCAL_LEAD, VocalTrack(TrackName::VOCAL_LEAD)); // Dummy note to indicate there is a track
 	while (getline(line) && txtParseField(song, line)) {}
+	auto instrumental = song.music.find(TrackName::INSTRUMENTAL);
+	auto vocal = song.music.find(TrackName::VOCAL_LEAD);
+	song.supportsInstrumental = instrumental != song.music.end() &&
+		vocal != song.music.end() &&
+		fs::exists(instrumental->second) &&
+		fs::exists(vocal->second);
 	if (song.title.empty() || song.artist.empty()) throw SongParserException(song, "Required header fields missing", 0);
 	if (!fs::exists(song.music[TrackName::BGMUSIC]))
 	{

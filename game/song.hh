@@ -7,6 +7,7 @@
 #include "util.hh"
 
 #include <nlohmann/json_fwd.hpp>
+#include <unicode/unistr.h>
 
 #include <cstdint>
 #include <memory>
@@ -117,15 +118,8 @@ public:
 	using Beats = std::vector<double>;
 	Beats beats; ///< related to instrument and dance
 	bool hasBRE = false; ///< is there a Big Rock Ending? (used for drums only)
-	bool supportsInstrumental() const {
-		auto instrumental = music.find(TrackName::INSTRUMENTAL);
-		auto vocal = music.find(TrackName::VOCAL_LEAD);
-
-		return instrumental != music.end() &&
-			vocal != music.end() &&
-			fs::exists(instrumental->second) &&
-			fs::exists(vocal->second);
-	};
+	bool supportsInstrumental = false;  ///< Can switch to a version without vocals
+	icu::UnicodeString icuString; ///< strFull() for searching, set by collateUpdate()
 	std::string b0rked; ///< Is something broken? (so that user can be notified)
 	struct SongSection {
 		std::string name;
@@ -178,7 +172,7 @@ public:
 	void setBroken(bool broken = true);
 
 private:
-	void collateUpdate();   ///< Rebuild collate variables (used for sorting) from other strings
+	void collateUpdate();   ///< Rebuild collate variables (used for sorting) and icuString (used for searching) from other strings
 
 	bool m_broken = false;
 };
