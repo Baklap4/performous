@@ -144,6 +144,15 @@ bool SongParser::txtParseField(std::string const& line) {
 	else if (key == "PROVIDEDBY") m_song.providedBy = value.substr(value.find_first_not_of(" "));
 	else if (key == "COMMENT") m_song.comment = value.substr(value.find_first_not_of(" "));
 	else if (key == "TAGS") m_song.tags = value.substr(value.find_first_not_of(" "));
+
+	auto instrumental = m_song.music.find(TrackName::INSTRUMENTAL);
+	auto vocal = m_song.music.find(TrackName::VOCAL_LEAD);
+
+	m_song.supportsInstrumental = instrumental != m_song.music.end() &&
+		vocal != m_song.music.end() &&
+		fs::exists(instrumental->second) &&
+		fs::exists(vocal->second);
+	m_song.icuString = icu::UnicodeString::fromUTF8(m_song.strFull());
 	return true;
 }
 

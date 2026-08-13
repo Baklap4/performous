@@ -92,7 +92,9 @@ public:
 	using Beats = std::vector<double>;
 	Beats beats; ///< related to instrument and dance
 	bool hasBRE = false; ///< is there a Big Rock Ending? (used for drums only)
-	bool supportsInstrumental() {
+	bool supportsInstrumental = false;
+	icu::UnicodeString icuString; ///< ICU string for searching
+	/*bool supportsInstrumental() {
 		auto instrumental = music.find(TrackName::INSTRUMENTAL);
 		auto vocal = music.find(TrackName::VOCAL_LEAD);
 
@@ -100,7 +102,7 @@ public:
 			vocal != music.end() &&
 			fs::exists(instrumental->second) &&
 			fs::exists(vocal->second);
-	};
+	};*/
 	std::string b0rked; ///< Is something broken? (so that user can be notified)
 	struct SongSection {
 		std::string name;

@@ -472,6 +472,16 @@ void SongParser::assParseMetadata() {
     }
 
     if (m_bpm != 0.0f) addBPM(0, m_bpm);
+
+    auto instrumental = m_song.music.find(TrackName::INSTRUMENTAL);
+    auto vocal = m_song.music.find(TrackName::VOCAL_LEAD);
+
+    m_song.supportsInstrumental = instrumental != m_song.music.end() &&
+        vocal != m_song.music.end() &&
+        fs::exists(instrumental->second) &&
+        fs::exists(vocal->second);
+    m_song.icuString = icu::UnicodeString::fromUTF8(m_song.strFull());
+
 }
 void SongParser::assParse() {
     // Read the file content
