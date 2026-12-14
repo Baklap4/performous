@@ -41,13 +41,9 @@ class Songs {
 	/// true if empty
 	bool empty() const { return m_filtered.empty(); }
 	/// advances to next song
-	void advance(int diff) {
-		std::ptrdiff_t size = static_cast<int>(m_filtered.size());
-		if (size == 0) return;  // Do nothing if no songs are available
-		std::ptrdiff_t _current = (math_cover.getTarget() + diff) % size;
-		if (_current < 0) _current += size;
-		math_cover.setTarget(_current, size);
-	}
+	void advance(int diff);
+	/// sets to a specified song index
+	void setToTarget(int target);
 	/// get current id
 	std::ptrdiff_t currentId() const { return math_cover.getTarget(); }
 	/// gets current position
@@ -92,7 +88,7 @@ class Songs {
 
 	void dumpSongs_internal() const;
 	void reload_internal();
-	void reload_internal(fs::path const& p, Cache cache);
+	void reload_internal(fs::path const& p, const Cache& cache);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);
