@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <regex>
 #include <set>
@@ -285,9 +286,11 @@ namespace SongParserUtil {
 
 	void parseSong(Song& song, std::function<void(Song&)> const& parseHeader, std::function<void(Song&)> const& parseNotes, bool midiHeader, bool guess) {
 		bool headerAlreadyParsed = song.loadStatus == Song::LoadStatus::HEADER;
+		auto t4 = std::chrono::steady_clock::now();
 		if (!headerAlreadyParsed) parseHeader(song);
-
+		auto t5 = std::chrono::steady_clock::now();
 		if (guess) guessFiles(song);
+		auto t5End = std::chrono::steady_clock::now();
 
 		if (headerAlreadyParsed) {
 			if (!song.m_bpms.empty()) {
@@ -308,8 +311,15 @@ namespace SongParserUtil {
 		if (midiHeader && !song.midifilename.empty()) {
 			MidiParser::parseHeader(song);
 		}
+		auto t7End = std::chrono::steady_clock::now();
 		if (song.loadStatus != Song::LoadStatus::PARSERERROR) {
 			song.loadStatus = Song::LoadStatus::HEADER;
 		}
+		SpdLogger::notice(LogSystem::SONGS, "{}: Header parse took {}ms\nGuessFiles took {}ms\nMidiParse took {}ms",
+			song.filename,
+			std::chrono::duration<double, std::milli>(t5 - t4).count(),
+			std::chrono::duration<double, std::milli>(t5End - t5).count(),
+			std::chrono::duration<double, std::milli>(t7End - t5End).count()
+		);
 	}
 }

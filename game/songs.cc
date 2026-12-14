@@ -27,6 +27,7 @@
 #include <unicode/stsearch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
@@ -113,10 +114,12 @@ void Songs::reload_internal() {
 					continue;
 				}
 				size_t count = loadedSongs();
+				auto start = std::chrono::high_resolution_clock::now();
 				reload_internal(*it, cache, cacheEntries, failureEntries);
+				auto end = std::chrono::high_resolution_clock::now();
 				size_t diff = loadedSongs() - count;
 				if (diff > 0 && m_loading) {
-					fmt::format_to(std::back_inserter(msg), "\n{}Loaded {} songs.", SpdLogger::newLineDec, diff);
+					fmt::format_to(std::back_inserter(msg), "\n{}Loaded {} songs in {}ms.", SpdLogger::newLineDec, diff, std::chrono::duration<double, std::milli>(end - start).count());
 					SpdLogger::info(LogSystem::SONGS, msg);
 				}
 			} catch (std::exception& e) {
@@ -142,14 +145,15 @@ void Songs::reload_internal() {
 	doneLoading = true;
 }
 
+static std::regex song_expression(R"((\.txt|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
+static std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
+
 void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
 	try {
-		std::regex expression(R"((\.txt|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
-		std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
-		if (fs::is_empty(parent)) {
-			SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", parent);
-			return;
-		}
+		//if (fs::is_empty(parent)) {
+		//	SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", parent);
+		//	return;
+		//}
 		auto iterator = fs::recursive_directory_iterator(parent, fs::directory_options::follow_directory_symlink);
 		auto maxDepth = iterator.depth() + 10;
 		for (; iterator != fs::recursive_directory_iterator(); ++iterator) { //loop through files
@@ -163,13 +167,16 @@ void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& c
 				}
 				continue;
 			}
-			fs::path p = dir.path();
-			if (!regex_search(p.filename().string(), expression)) {
-				continue; //if the folder does not contain any of the requested files, ignore it
-			}
-			if ( regex_search(p.filename().string(), ignoredFiles)) {
-				SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", p.filename().string());
+			auto const p = dir.path();
+			auto const filename = p.filename().string();
+
+			if (regex_search(filename, ignoredFiles)) {
+				SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", filename);
 				continue; // skip trying to load these files (which causes an exception log)
+			}
+
+			if (!regex_search(filename, song_expression)) {
+				continue; //if the folder does not contain any of the requested files, ignore it
 			}
 			if (auto const failure = cache.failures.find(p); failure != cache.failures.end() && failure->second.isCurrent(p)) {
 				SpdLogger::info(LogSystem::SONGS, "Skipping file={}, which could not be loaded last time and has not changed since. Error={}", p, failure->second.error);
@@ -193,9 +200,9 @@ void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& c
 				}
 				if (!song) song = std::make_shared<Song>(p.parent_path(), p);
 				cacheEntries.push_back(song->toCacheJson());  // Before the UI thread can see the song
-				std::unique_lock<std::shared_mutex> l(m_mutex);
+				//std::unique_lock<std::shared_mutex> l(m_mutex);
 				m_songs.emplace_back(song); //put it in the database, if found twice will appear in double
-				m_database.addSong(song);
+				//m_database.addSong(song);
 				m_dirty = true;
 			} catch (SongParserException const& e) {
 				SpdLogger::warn(LogSystem::SONGS, "{}", e);
