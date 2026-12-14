@@ -60,23 +60,33 @@ namespace SongParserUtil {
 SongParser::SongParser(Song& s) : m_song(s) {
 	try {
 		// Read the file, determine the type and do some initial validation checks
-		std::ifstream f(s.filename.string(), std::ios::binary);
+		auto t0 = std::chrono::steady_clock::now();
+		auto filenameStr = s.filename.string();
+		std::ifstream f(filenameStr, std::ios::binary);
 		if (!f.is_open()) {
 			throw SongParserException(s, "Could not open song file", 0);
 		}
 		m_ss << f.rdbuf();
-		size_t size = m_ss.str().length();
+		auto t0end = std::chrono::steady_clock::now();
+		auto m_ssStr = m_ss.str();
+		size_t size = m_ssStr.length();
 		if ((size < 10) || (size > 10000000)) { // ass files can be quite big.
 			throw SongParserException(s, "Does not look like a song file (wrong size)");
 		}
-		std::string ss = UnicodeUtil::convertToUTF8(m_ss.str(), s.filename.string());
+		auto t1 = std::chrono::steady_clock::now();
+		std::string ss = UnicodeUtil::convertToUTF8(m_ssStr, filenameStr);
+		auto t1End = std::chrono::steady_clock::now();
+		auto t2 = std::chrono::steady_clock::now();
 		if (!isText(ss)) {
 			throw SongParserException(s, "Does not look like a song file (binary)");
 		}
+		auto t2End = std::chrono::steady_clock::now();
+
+		auto t3 = std::chrono::steady_clock::now();
 		// Convert m_ss; filename supplied for possible warning messages
 		if (xmlCheck(m_ss.str())) {
 			s.type = Song::Type::XML; // XMLPP should deal with encoding so we don't have to.
-			ss = m_ss.str();
+			ss = m_ssStr;
 		}
 		else {
 			// For determining song type, SM has to come first as it's very similar in structure to the TXT format and thus it's possible for SM songs to be erroneously categorized as TXT songs.
@@ -93,6 +103,9 @@ SongParser::SongParser(Song& s) : m_song(s) {
 			}
 			m_ss.str(ss);
 		}
+		auto t3End = std::chrono::steady_clock::now();
+
+		auto t4 = std::chrono::steady_clock::now();
 		// Header always parsed after this point
 		bool headerAlreadyParsed = s.loadStatus == Song::LoadStatus::HEADER;
 		if (!headerAlreadyParsed) {
@@ -105,12 +118,14 @@ SongParser::SongParser(Song& s) : m_song(s) {
 			}
 			else if (s.type == Song::Type::ASS) assParseMetadata();
 		}
-
+		auto t4End = std::chrono::steady_clock::now();
+		auto t5 = std::chrono::steady_clock::now();
 		if (s.type != Song::Type::ASS)
 		{
 			guessFiles();
 		}
-
+		auto t5End = std::chrono::steady_clock::now();
+		auto t6 = std::chrono::steady_clock::now();
 		if (headerAlreadyParsed) {
 			if (!s.m_bpms.empty()) {
 				float bpm = static_cast<float>(15.0 / s.m_bpms.front().step);
@@ -126,12 +141,28 @@ SongParser::SongParser(Song& s) : m_song(s) {
 			s.loadStatus = Song::LoadStatus::FULL;
 			return;
 		}
+		auto t6End = std::chrono::steady_clock::now();
+		auto t7 = std::chrono::steady_clock::now();
 		if (!m_song.midifilename.empty()) { 
 			midParseHeader(); 
 		}
+		auto t7End = std::chrono::steady_clock::now();
 		if (s.loadStatus != Song::LoadStatus::PARSERERROR) {
 			s.loadStatus = Song::LoadStatus::HEADER;
 		}
+		SpdLogger::notice(
+			LogSystem::SONGS,
+			"{}: ReadBuf took {}ms\nconvertToUTF8 took {}ms\nisText took {}ms\nTypeCheck took {}ms\nHeader parse took {}ms\nGuessFiles took {}ms\nNoteParse took {}ms\nMidiParse took {}ms",
+			s.filename,
+			std::chrono::duration<double, std::milli>(t0end - t0).count(),
+			std::chrono::duration<double, std::milli>(t1End - t1).count(),
+			std::chrono::duration<double, std::milli>(t2End - t2).count(),
+			std::chrono::duration<double, std::milli>(t3End - t3).count(),
+			std::chrono::duration<double, std::milli>(t4End - t4).count(),
+			std::chrono::duration<double, std::milli>(t5End - t5).count(),
+			std::chrono::duration<double, std::milli>(t6End - t6).count(),
+			std::chrono::duration<double, std::milli>(t7End - t7).count()
+		);
 	}
 	catch (SongParserException&) {
 		throw;

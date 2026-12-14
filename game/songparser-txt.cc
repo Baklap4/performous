@@ -24,6 +24,14 @@ void SongParser::txtParseHeader() {
 	std::string line;
 	s.insertVocalTrack(TrackName::VOCAL_LEAD, VocalTrack(TrackName::VOCAL_LEAD)); // Dummy note to indicate there is a track
 	while (getline(line) && txtParseField(line)) {}
+	auto instrumental = m_song.music.find(TrackName::INSTRUMENTAL);
+	auto vocal = m_song.music.find(TrackName::VOCAL_LEAD);
+
+	m_song.supportsInstrumental = instrumental != m_song.music.end() &&
+		vocal != m_song.music.end() &&
+		fs::exists(instrumental->second) &&
+		fs::exists(vocal->second);
+	m_song.icuString = icu::UnicodeString::fromUTF8(m_song.strFull());
 	if (s.title.empty() || s.artist.empty()) throw SongParserException(s, "Required header fields missing", 0);
 	if (!fs::exists(s.music[TrackName::BGMUSIC]))
 	{
@@ -145,14 +153,6 @@ bool SongParser::txtParseField(std::string const& line) {
 	else if (key == "COMMENT") m_song.comment = value.substr(value.find_first_not_of(" "));
 	else if (key == "TAGS") m_song.tags = value.substr(value.find_first_not_of(" "));
 
-	auto instrumental = m_song.music.find(TrackName::INSTRUMENTAL);
-	auto vocal = m_song.music.find(TrackName::VOCAL_LEAD);
-
-	m_song.supportsInstrumental = instrumental != m_song.music.end() &&
-		vocal != m_song.music.end() &&
-		fs::exists(instrumental->second) &&
-		fs::exists(vocal->second);
-	m_song.icuString = icu::UnicodeString::fromUTF8(m_song.strFull());
 	return true;
 }
 

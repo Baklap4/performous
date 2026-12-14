@@ -88,7 +88,7 @@ class Songs {
 
 	void dumpSongs_internal() const;
 	void reload_internal();
-	void reload_internal(fs::path const& p, Cache cache);
+	void reload_internal(fs::path const& p, const Cache& cache);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);

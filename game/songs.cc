@@ -105,10 +105,12 @@ void Songs::reload_internal() {
 				continue;
 			}
 			size_t count = loadedSongs();
+			auto start = std::chrono::high_resolution_clock::now();
 			reload_internal(*it, cache);
+			auto end = std::chrono::high_resolution_clock::now();
 			size_t diff = loadedSongs() - count;
 			if (diff > 0 && m_loading) {
-				fmt::format_to(std::back_inserter(msg), "\n{}Loaded {} songs.", SpdLogger::newLineDec, diff);
+				fmt::format_to(std::back_inserter(msg), "\n{}Loaded {} songs in {}ms.", SpdLogger::newLineDec, diff, std::chrono::duration<double, std::milli>(end - start).count());
 				SpdLogger::info(LogSystem::SONGS, msg);
 			}
 		} catch (std::exception& e) {
@@ -284,13 +286,15 @@ void Songs::CacheSonglist() {
 	writeJSON(jsonRoot, cacheDir);
 	}
 
-void Songs::reload_internal(fs::path const& parent, Cache cache) {
+static std::regex song_expression(R"((\.txt|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
+static std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
+
+void Songs::reload_internal(fs::path const& parent, const Cache& cache) {
 	try {
-		std::regex expression(R"((\.txt|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
-		if (fs::is_empty(parent)) {
-			SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", parent);
-			return;
-		}
+		//if (fs::is_empty(parent)) {
+		//	SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", parent);
+		//	return;
+		//}
 		auto iterator = fs::recursive_directory_iterator(parent, fs::directory_options::follow_directory_symlink);
 		auto maxDepth = iterator.depth() + 10;
 		for (const auto &dir : iterator) { //loop through files
@@ -302,15 +306,18 @@ void Songs::reload_internal(fs::path const& parent, Cache cache) {
 				SpdLogger::info(LogSystem::SONGS, ">>> Not scanning for songs on {}, maximum depth reached (possibly due to cyclic symlinks.)", parent);
 				continue;
 			}
-			fs::path p = dir.path();
-			if (!regex_search(p.filename().string(), expression)) {
-				continue; //if the folder does not contain any of the requested files, ignore it
-			}
-			std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
-			if ( regex_search(p.filename().string(), ignoredFiles)) {
-				SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", p.filename().string());
+			auto const p = dir.path();
+			auto const filename = p.filename().string();
+
+			if (regex_search(filename, ignoredFiles)) {
+				SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", filename);
 				continue; // skip trying to load these files (which causes an exception log)
 			}
+
+			if (!regex_search(filename, song_expression)) {
+				continue; //if the folder does not contain any of the requested files, ignore it
+			}
+						
 			try { //found song file, make a new song with it.
 				auto song = std::shared_ptr<Song>{};
 				auto match = cache.find(p.string());
@@ -320,9 +327,9 @@ void Songs::reload_internal(fs::path const& parent, Cache cache) {
 					SpdLogger::info(LogSystem::SONGS, "Found song={}, which was not present in the cache.", p);
 					song = std::make_shared<Song> (p);
 				}
-				std::unique_lock<std::shared_mutex> l(m_mutex);
+				//std::unique_lock<std::shared_mutex> l(m_mutex);
 				m_songs.emplace_back(song); //put it in the database, if found twice will appear in double
-				m_database.addSong(song);
+				//m_database.addSong(song);
 				m_dirty = true;
 			} catch (SongParserException const& e) {
 				SpdLogger::warn(LogSystem::SONGS, "{}", e);
