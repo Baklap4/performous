@@ -59,7 +59,9 @@ std::string UnicodeUtil::getCharset (std::string_view& str) {
 
 	if (!is_reliable) {
 		std::string_view textSample{str.data(), str.size() <= 256 ? str.length() : 255}; // Magic number, so sue me.
-		SpdLogger::info(LogSystem::I18N, "Detected encoding={}, for text sample='{}' not reliable.", MimeEncodingName(encoding), textSample); 
+		// Trace: on a first start this happens for a large share of the songs (tens of thousands of lines with a library
+		// of 60k songs), and the text usually converts fine anyway
+		SpdLogger::trace(LogSystem::I18N, "Detected encoding={}, for text sample='{}' not reliable.", MimeEncodingName(encoding), textSample);
 	}
 	return MimeEncodingName(encoding);
 }
