@@ -71,6 +71,8 @@ std::string UnicodeUtil::convertToUTF8 (std::string_view str, std::string _filen
 	std::string charset;
 	if (assumeUTF8) charset = "UTF-8";
 	else charset = UnicodeUtil::getCharset(str);
+	// Plain ASCII is UTF-8 as it is: no conversion, and no reason to report it as another encoding
+	if (charset == "US-ASCII") charset = "UTF-8";
 		if (charset != "UTF-8") {
 			if (!_filename.empty()) {
 				SpdLogger::info(LogSystem::I18N, "Filename={} does not seem to be UTF-8. Detected encoding={}", _filename, charset);
