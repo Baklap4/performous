@@ -128,7 +128,7 @@ namespace SongParserUtil {
 			const fs::path& file = *p.first;
 			if (file.empty()) {
 				missing = true;
-			} else if (!is_regular_file(file)) {
+			} else if (!song.fileFacts().isRegularFile(file)) {
 				fmt::format_to(std::back_inserter(logMissing), "\n    {}{}", SpdLogger::newLineDec, file.filename());
 				missing = true;
 			}

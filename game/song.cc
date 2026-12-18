@@ -139,10 +139,10 @@ nlohmann::json Song::toCacheJson() const {
 	return json;
 }
 
-bool Song::cacheIsCurrent() const {
-	if (mtime == 0 || mtime != lastWriteTime(filename)) return false;  // 0: no time recorded (or no file); always re-parse
+bool Song::cacheIsCurrent(FileFacts const& facts) const {
+	if (mtime == 0 || mtime != facts.lastWriteTime(filename)) return false;  // 0: no time recorded (or no file); always re-parse
 	if (folderMtime != folderTime(filename)) return false;  // e.g. the audio, cover or video was added, removed or renamed
-	return filesMtime == filesTime();  // e.g. an INI song's MIDI file, or audio outside the folder
+	return filesMtime == filesTime(facts);  // e.g. an INI song's MIDI file, or audio outside the folder
 }
 
 namespace {
@@ -170,7 +170,7 @@ std::int64_t Song::folderTime(fs::path const& songFile) {
 	return static_cast<std::int64_t>(hash.value);
 }
 
-std::int64_t Song::filesTime() const {
+std::int64_t Song::filesTime(FileFacts const& facts) const {
 	std::vector<fs::path const*> files{&cover, &background, &video, &midifilename};
 	for (auto const& [track, file]: music) files.push_back(&file);  // std::map: always in the same order
 	// Over each file's name and time (a missing file has time 0)
@@ -180,7 +180,7 @@ std::int64_t Song::filesTime() const {
 		if (file->empty()) continue;
 		any = true;
 		std::string const name = toUtf8(*file);
-		std::int64_t const time = lastWriteTime(*file);
+		std::int64_t const time = facts.lastWriteTime(*file);
 		hash.mix(name.data(), name.size());
 		hash.mix(&time, sizeof time);
 	}
@@ -191,14 +191,24 @@ std::int64_t Song::filesTime() const {
 // parser (it reads/sniffs song.filename and picks TxtSongParser/IniSongParser/XmlSongParser/SmSongParser),
 // then call parse() once. A new parser instance is created every time rather than kept around, so no
 // per-format state (e.g. a TXT song's GAP) can leak between calls or between unrelated songs.
-Song::Song(fs::path const& path, fs::path const& filename):
+Song::Song(fs::path const& path, fs::path const& filename): Song(path, filename, FileFacts::fileSystem()) {}
+
+Song::Song(fs::path const& path, fs::path const& filename, FileFacts const& facts):
   dummyVocal(TrackName::VOCAL_LEAD), path(path), filename(filename), randomIdx(rand())
 {
-	// Taken before parsing, so that a file changed during the parse is parsed again next time
-	mtime = lastWriteTime(filename);
+	// Taken before parsing, so that a file changed during the parse is parsed again next time. From the same facts as
+	// cacheIsCurrent gets on the next start, so that the two compare values from the same source.
+	mtime = facts.lastWriteTime(filename);
 	folderMtime = folderTime(filename);
-	SongParserFactory().create(*this)->parse(*this);
-	filesMtime = filesTime();  // The files are only known once parsed
+	m_facts = &facts;
+	try {
+		SongParserFactory().create(*this)->parse(*this);
+	} catch (...) {
+		m_facts = nullptr;
+		throw;
+	}
+	m_facts = nullptr;
+	filesMtime = filesTime(facts);  // The files are only known once parsed
 	collateUpdate();
 }
 

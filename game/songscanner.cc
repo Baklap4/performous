@@ -138,27 +138,39 @@ std::vector<SongScanner::RootReport> SongScanner::scan(std::vector<fs::path> con
 
 	auto const scanFolder = [&](Folder const& folder, FolderQueue& queue) {
 		std::vector<Folder> subfolders;
+		std::vector<fs::directory_entry> entries;
 		try {
 			for (auto const& entry: fs::directory_iterator(folder.path)) {
 				if (!m_keepGoing)
 					return;
-				std::error_code ec;
-				if (entry.is_directory(ec)) {  // Follows symlinks, as the recursive walk before did
-					if (folder.depth < m_options.maxDepth)
-						subfolders.push_back(Folder{entry.path(), folder.root, folder.depth + 1});
-					else
-						SpdLogger::info(LogSystem::SONGS, ">>> Not scanning for songs on {}, maximum depth reached (possibly due to cyclic symlinks.)", entry.path());
-				} else if (!ec) {
-					try {
-						onFile(folder.root, entry.path());
-					} catch (std::exception const& e) {
-						SpdLogger::error(LogSystem::SONGS, "Error loading {}. Exception={}", entry.path(), e.what());
-					}
-				}
+				entries.push_back(entry);
 			}
 		} catch (std::exception const& e) {
 			// Keep the files and folders listed so far: one unreadable folder shouldn't hide the rest
 			SpdLogger::error(LogSystem::SONGS, "Error accessing {}. Exception={}", folder.path, e.what());
+		}
+		std::vector<fs::path> files;
+		for (auto const& entry: entries) {
+			std::error_code ec;
+			if (entry.is_directory(ec)) {  // Follows symlinks, as the recursive walk before did
+				if (folder.depth < m_options.maxDepth)
+					subfolders.push_back(Folder{entry.path(), folder.root, folder.depth + 1});
+				else
+					SpdLogger::info(LogSystem::SONGS, ">>> Not scanning for songs on {}, maximum depth reached (possibly due to cyclic symlinks.)", entry.path());
+			} else if (!ec) {
+				files.push_back(entry.path());
+			}
+		}
+		// The handler may ask about any file in the folder: a song file refers to its audio, cover and video
+		FileFacts const facts(folder.path, std::move(entries));
+		for (auto const& file: files) {
+			if (!m_keepGoing)
+				return;
+			try {
+				onFile(folder.root, file, facts);
+			} catch (std::exception const& e) {
+				SpdLogger::error(LogSystem::SONGS, "Error loading {}. Exception={}", file, e.what());
+			}
 		}
 		queue.push(std::move(subfolders));
 	};

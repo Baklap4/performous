@@ -89,9 +89,9 @@ class Songs {
 	/// Where loadSong got a song from, or NotLoaded if the file is no song or could not be loaded
 	enum class SongSource { NotLoaded, Cache, Changed, New };
 	/// Loads the song in p, from the cache if it is unchanged there, and adds it. Appends its cache entry to
-	/// cacheEntries, or, if the parser rejects the file, an entry to failureEntries.
-	/// Called from the song scanning threads, several at once.
-	SongSource loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
+	/// cacheEntries, or, if the parser rejects the file, an entry to failureEntries. facts: the listing of p's folder,
+	/// to look up p and the files it refers to. Called from the song scanning threads, several at once.
+	SongSource loadSong(fs::path const& p, FileFacts const& facts, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);

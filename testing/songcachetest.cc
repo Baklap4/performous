@@ -1,6 +1,7 @@
 #include "common.hh"
 
 #include "game/configuration.hh"
+#include "game/filefacts.hh"
 #include "game/fs.hh"
 #include "game/json.hh"
 #include "game/song.hh"
@@ -515,3 +516,48 @@ TEST_F(UnitTest_SongCache, file_name_that_is_not_utf8_does_not_lose_the_cache) {
 	EXPECT_EQ(1u, entries.count(txt));
 }
 #endif
+
+namespace {
+	/// The listing of a song folder, as the song scanner makes it
+	FileFacts listingOf(fs::path const& folder) {
+		std::vector<fs::directory_entry> entries(fs::directory_iterator(folder), fs::directory_iterator{});
+		return FileFacts(folder, std::move(entries));
+	}
+}
+
+// The scanner parses with the folder's listing at hand; the result must be the song parsed straight from disk
+TEST_F(UnitTest_SongCache, a_song_parsed_with_its_folder_listing_is_the_song_parsed_from_disk) {
+	write("song.mp3", "audio");
+	write("cover.jpg", "image");
+	auto const txt = write("song.txt", TXT_SOLO);
+	auto const facts = listingOf(dir);
+	Song const fromListing(dir, txt, facts);
+	Song const fromDisk(dir, txt);
+	EXPECT_EQ(fromListing.title, fromDisk.title);
+	EXPECT_EQ(fromListing.cover, fromDisk.cover);
+	EXPECT_EQ(musicFiles(fromListing), musicFiles(fromDisk));
+	EXPECT_EQ(fromListing.loadStatus, fromDisk.loadStatus);
+	EXPECT_EQ(fromListing.mtime, fromDisk.mtime);
+	EXPECT_EQ(fromListing.folderMtime, fromDisk.folderMtime);
+	EXPECT_EQ(fromListing.filesMtime, fromDisk.filesMtime);
+	EXPECT_TRUE(cached(fromListing).cacheIsCurrent(listingOf(dir)));
+	EXPECT_TRUE(cached(fromListing).cacheIsCurrent());
+}
+
+TEST_F(UnitTest_SongCache, a_song_changed_since_is_not_current_by_a_new_listing) {
+	write("song.mp3", "audio");
+	auto const txt = write("song.txt", TXT_SOLO);
+	backdate(txt);
+	Song const song(dir, txt, listingOf(dir));
+	touch(txt);
+	EXPECT_FALSE(cached(song).cacheIsCurrent(listingOf(dir)));
+}
+
+TEST_F(UnitTest_SongCache, a_song_whose_audio_changed_is_not_current_by_a_new_listing) {
+	auto const mp3 = write("song.mp3", "audio");
+	auto const txt = write("song.txt", TXT_SOLO);
+	backdate(mp3);
+	Song const song(dir, txt, listingOf(dir));
+	touch(mp3);
+	EXPECT_FALSE(cached(song).cacheIsCurrent(listingOf(dir)));
+}

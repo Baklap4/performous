@@ -1,5 +1,6 @@
 #pragma once
 
+#include "filefacts.hh"
 #include "fs.hh"
 
 #include <nlohmann/json_fwd.hpp>
@@ -26,7 +27,8 @@ namespace SongCache {
 		std::int64_t mtime = 0;  ///< Of the file, before it was parsed
 		std::int64_t folderMtime = 0;  ///< Song::folderTime() of the file: e.g. an INI song's MIDI file may since have been added
 		std::string error;  ///< Why it was rejected, for the log
-		bool isCurrent(fs::path const& file) const;  ///< True if the file and its folder are unchanged since
+		/// True if the file and its folder are unchanged since. facts: where to look them up.
+		bool isCurrent(fs::path const& file, FileFacts const& facts = FileFacts::fileSystem()) const;
 		nlohmann::json toJson(fs::path const& file) const;
 	};
 

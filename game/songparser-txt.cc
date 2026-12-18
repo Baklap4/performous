@@ -26,7 +26,7 @@ void TxtSongParser::parse(Song& song) {
 			[this](Song& s) { txtParseHeader(s); },
 			[this](Song& s) { txtParse(s); SongParserUtil::finalize(s, 0, 0, m_gap); });
 		// The header names no audio (so the song stays broken), but parseSong found some in the song folder
-		if (song.loadStatus == Song::LoadStatus::PARSERERROR && fs::exists(song.music[TrackName::BGMUSIC])) {
+		if (song.loadStatus == Song::LoadStatus::PARSERERROR && song.fileFacts().exists(song.music[TrackName::BGMUSIC])) {
 			SpdLogger::info(LogSystem::SONGPARSER, "TXT Parser ({}) -- Song file missing from the header, but local file={} is present in the song folder.", song.filename, song.music[TrackName::BGMUSIC].filename());
 		}
 	}
@@ -55,7 +55,7 @@ void TxtSongParser::txtParseHeader(Song& song) {
 		fs::exists(instrumental->second) &&
 		fs::exists(vocal->second);
 	if (song.title.empty() || song.artist.empty()) throw SongParserException(song, "Required header fields missing", 0);
-	if (!fs::exists(song.music[TrackName::BGMUSIC]))
+	if (!song.fileFacts().exists(song.music[TrackName::BGMUSIC]))
 	{
 		song.loadStatus = Song::LoadStatus::PARSERERROR;
 		SpdLogger::error(LogSystem::SONGPARSER, "TXT Parser ({}) -- Required song file is not available at path={}", song.filename, song.music[TrackName::BGMUSIC].string());

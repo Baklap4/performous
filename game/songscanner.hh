@@ -1,5 +1,6 @@
 #pragma once
 
+#include "filefacts.hh"
 #include "fs.hh"
 #include "storage.hh"
 
@@ -21,9 +22,10 @@ class SongScanner {
 		unsigned threadsPerVolume = 0;  ///< 0 picks by drive type; any other number is used on every drive
 		unsigned maxDepth = 10;  ///< How many folder levels to descend below a root, against cyclic symlinks
 	};
-	/// Called for every file found, with the index of the root it was found under.
+	/// Called for every file found, with the index of the root it was found under, and the listing of the file's
+	/// folder: checks of the file and the files next to it can be answered from that, without a disk access each.
 	/// Called from the worker threads, so possibly several times at once.
-	using FileHandler = std::function<void(std::size_t root, fs::path const& file)>;
+	using FileHandler = std::function<void(std::size_t root, fs::path const& file, FileFacts const& folder)>;
 
 	/// keepGoing is checked between files: once false, the scan stops as soon as it can.
 	SongScanner(std::atomic<bool> const& keepGoing, Options options);

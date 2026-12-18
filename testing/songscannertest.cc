@@ -1,5 +1,6 @@
 #include "common.hh"
 
+#include "game/filefacts.hh"
 #include "game/songscanner.hh"
 #include "game/storage.hh"
 
@@ -65,7 +66,7 @@ namespace {
 	Found scan(std::vector<fs::path> const& roots, SongScanner::Options options, std::atomic<bool> const& keepGoing) {
 		std::mutex mutex;
 		Found found;
-		SongScanner(keepGoing, options).scan(roots, [&](std::size_t root, fs::path const& file) {
+		SongScanner(keepGoing, options).scan(roots, [&](std::size_t root, fs::path const& file, FileFacts const&) {
 			std::lock_guard<std::mutex> l(mutex);
 			found.emplace_back(root, file);
 		});
@@ -156,7 +157,7 @@ TEST(UnitTest_SongScanner, stops_while_scanning) {
 	std::atomic<std::size_t> handled{0};
 	SongScanner::Options options;
 	options.threadsPerVolume = 4;
-	SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [&](std::size_t, fs::path const&) {
+	SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [&](std::size_t, fs::path const&, FileFacts const&) {
 		if (++handled == 10)
 			keepGoing = false;
 	});
@@ -176,7 +177,7 @@ TEST(UnitTest_SongScanner, reports_every_root_as_finished_in_order) {
 	std::atomic<bool> keepGoing{true};
 	SongScanner::Options options;
 	options.threadsPerVolume = 3;
-	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "English", tree.base() / "Dutch"}, [](std::size_t, fs::path const&) {});
+	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "English", tree.base() / "Dutch"}, [](std::size_t, fs::path const&, FileFacts const&) {});
 	ASSERT_EQ(reports.size(), 2u);
 	for (auto const& report: reports) {
 		EXPECT_TRUE(report.finished);
@@ -194,7 +195,7 @@ TEST(UnitTest_SongScanner, reports_a_root_ends_after_its_last_file) {
 	std::atomic<bool> keepGoing{true};
 	SongScanner::Options options;
 	options.threadsPerVolume = 1;
-	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&) {
+	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&, FileFacts const&) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	});
 	ASSERT_EQ(reports.size(), 1u);
@@ -206,9 +207,87 @@ TEST(UnitTest_SongScanner, reports_a_stopped_scan_as_unfinished) {
 	TempTree tree;
 	tree.addLibrary("Library", 2, 2, 2);
 	std::atomic<bool> keepGoing{false};
-	auto const reports = SongScanner(keepGoing).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&) {});
+	auto const reports = SongScanner(keepGoing).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&, FileFacts const&) {});
 	ASSERT_EQ(reports.size(), 1u);
 	EXPECT_FALSE(reports[0].finished);
+}
+
+TEST(UnitTest_SongScanner, gives_the_handler_the_listing_of_the_files_folder) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 2, 2, 1);
+	std::atomic<bool> keepGoing{true};
+	SongScanner::Options options;
+	options.threadsPerVolume = 2;
+	std::mutex mutex;
+	std::size_t checked = 0;
+	SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [&](std::size_t, fs::path const& file, FileFacts const& folder) {
+		// The song file, the other file next to it, and the folder itself, all as the file system has them
+		auto const sibling = file.parent_path() / (file.extension() == ".txt" ? "song.mp3" : "song.txt");
+		std::lock_guard<std::mutex> l(mutex);
+		EXPECT_TRUE(folder.isRegularFile(file));
+		EXPECT_TRUE(folder.exists(sibling));
+		EXPECT_EQ(folder.lastWriteTime(file), lastWriteTime(file));
+		EXPECT_EQ(folder.lastWriteTime(sibling), lastWriteTime(sibling));
+		EXPECT_EQ(folder.lastWriteTime(file.parent_path()), lastWriteTime(file.parent_path()));
+		++checked;
+	});
+	EXPECT_EQ(checked, files.size());
+}
+
+namespace {
+	FileFacts listing(fs::path const& folder) {
+		std::vector<fs::directory_entry> entries(fs::directory_iterator(folder), fs::directory_iterator{});
+		return FileFacts(folder, std::move(entries));
+	}
+}
+
+TEST(UnitTest_FileFacts, answers_like_the_file_system_for_files_in_the_listing) {
+	TempTree tree;
+	auto const txt = tree.addFile("Song/song.txt");
+	auto const mp3 = tree.addFile("Song/song.mp3");
+	fs::create_directories(tree.base() / "Song" / "Sub");
+	auto const facts = listing(tree.base() / "Song");
+	for (auto const& file: {txt, mp3}) {
+		EXPECT_TRUE(facts.exists(file));
+		EXPECT_TRUE(facts.isRegularFile(file));
+		EXPECT_EQ(facts.lastWriteTime(file), lastWriteTime(file));
+	}
+	EXPECT_TRUE(facts.exists(tree.base() / "Song" / "Sub"));
+	EXPECT_FALSE(facts.isRegularFile(tree.base() / "Song" / "Sub"));
+}
+
+TEST(UnitTest_FileFacts, asks_the_file_system_about_files_not_in_the_listing) {
+	TempTree tree;
+	tree.addFile("Song/song.txt");
+	auto const facts = listing(tree.base() / "Song");
+	auto const later = tree.addFile("Song/added-after-listing.mp3");  // e.g. a name in another case on Windows
+	auto const elsewhere = tree.addFile("Other/song.mp3");
+	EXPECT_TRUE(facts.isRegularFile(later));
+	EXPECT_EQ(facts.lastWriteTime(later), lastWriteTime(later));
+	EXPECT_TRUE(facts.isRegularFile(elsewhere));
+	EXPECT_EQ(facts.lastWriteTime(elsewhere), lastWriteTime(elsewhere));
+	auto const missing = tree.base() / "Song" / "missing.mp3";
+	EXPECT_FALSE(facts.exists(missing));
+	EXPECT_FALSE(facts.isRegularFile(missing));
+	EXPECT_EQ(facts.lastWriteTime(missing), 0);
+}
+
+// On NTFS a folder's entry in its parent's listing keeps its old time when its files change: the folder's own counts
+TEST(UnitTest_FileFacts, takes_the_folders_time_from_the_folder_itself) {
+	TempTree tree;
+	tree.addFile("Song/song.txt");
+	fs::last_write_time(tree.base() / "Song", fs::last_write_time(tree.base() / "Song") - std::chrono::hours(1));
+	tree.addFile("Song/cover.jpg");  // Changes the folder's time
+	auto const facts = listing(tree.base() / "Song");
+	EXPECT_EQ(facts.lastWriteTime(tree.base() / "Song"), lastWriteTime(tree.base() / "Song"));
+}
+
+TEST(UnitTest_FileFacts, without_a_listing_asks_the_file_system) {
+	TempTree tree;
+	auto const txt = tree.addFile("Song/song.txt");
+	EXPECT_TRUE(FileFacts::fileSystem().isRegularFile(txt));
+	EXPECT_EQ(FileFacts::fileSystem().lastWriteTime(txt), lastWriteTime(txt));
+	EXPECT_FALSE(FileFacts::fileSystem().exists(tree.base() / "missing"));
 }
 
 TEST(UnitTest_Storage, folders_on_one_volume_share_it) {

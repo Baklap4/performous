@@ -1,5 +1,6 @@
 #pragma once
 
+#include "filefacts.hh"
 #include "fs.hh"
 #include "i18n.hh"
 #include "log.hh"
@@ -139,11 +140,16 @@ public:
 	/// The time of a song file's folder. For kara.moe lyrics also that of the metadata, which is in other folders.
 	static std::int64_t folderTime(fs::path const& songFile);
 	nlohmann::json toCacheJson() const;  ///< The song cache entry for this song's header; Song(json) reads it back.
-	bool cacheIsCurrent() const;  ///< True if the files on disk are unchanged since the header was parsed.
+	/// True if the files on disk are unchanged since the header was parsed. facts: where to look the files up.
+	bool cacheIsCurrent(FileFacts const& facts = FileFacts::fileSystem()) const;
 	/// One value for the modification times of the files the song refers to, which may be outside its folder (e.g.
 	/// "#MP3:../album.mp3"); changes when any of them is added, removed or modified, and is 0 if there are none.
-	std::int64_t filesTime() const;
+	std::int64_t filesTime(FileFacts const& facts = FileFacts::fileSystem()) const;
 	Song(fs::path const& path, fs::path const& filename);  ///< Parse a song file's header from disk via SongParserFactory.
+	/// The same, looking files up in facts: e.g. the listing of the song's folder, made while scanning for songs.
+	Song(fs::path const& path, fs::path const& filename, FileFacts const& facts);
+	/// Where the parser looks up the files the song refers to: while the constructor parses, the facts given to it.
+	FileFacts const& fileFacts() const { return m_facts ? *m_facts : FileFacts::fileSystem(); }
 	Song();  ///< Empty, unparsed song; callers populate fields directly (used by tests).
 
 	void reload(bool errorIgnore = true);  ///< Re-run the parser from scratch (e.g. after the file on disk has changed).
@@ -179,6 +185,7 @@ private:
 	void collateUpdate();   ///< Rebuild collate variables (used for sorting) and icuString (used for searching) from other strings
 
 	bool m_broken = false;
+	FileFacts const* m_facts = nullptr;  ///< Set only while the constructor parses: the facts belong to the caller
 };
 
 /// Thrown by song parsers when there is an error
