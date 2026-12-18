@@ -95,11 +95,14 @@ void Songs::reload_internal() {
 	try {
 		SpdLogger::notice(LogSystem::SONGCACHE, "Reading song cache file...");
 		Profiler prof("songloader");
+		using SongClock = std::chrono::steady_clock;
+		auto const loadStart = SongClock::now();
 
 		fs::path const cacheFile = PathCache::getCacheDir() / SONGS_CACHE_JSON_FILE;
 		auto const cache = SongCache::load(cacheFile);
 
 		prof("load-cache");
+		auto const scanStart = SongClock::now();
 		SpdLogger::notice(LogSystem::SONGCACHE, "Finished reading the song cache ({} songs). Will now check songs on disk to update it if necessary.", cache.songs.size());
 
 		Paths systemSongs = PathCache::getPathsConfig("paths/system-songs");
@@ -140,11 +143,14 @@ void Songs::reload_internal() {
 				SpdLogger::info(LogSystem::SONGS, "Scanning directory={}.\n{}Loaded {} songs.", roots[root], SpdLogger::newLineDec, loadedPerRoot[root]);
 		}
 		prof("build-list");
+		auto const scanEnd = SongClock::now();
 
 		bool const completed = m_loading;  // False if the scan was cut short (exiting)
 		if (completed) dumpSongs_internal(cacheEntries); // Dump the songlist to file (if requested)
 		m_loading = false;
-		SpdLogger::notice(LogSystem::SONGS, "Done. Loaded {} songs.", loadedSongs());
+		auto const seconds = [](SongClock::duration d) { return std::chrono::duration<double>(d).count(); };
+		SpdLogger::notice(LogSystem::SONGS, "Done. Loaded {} songs in {:.1f} s (cache {:.1f} s, scan {:.1f} s).", loadedSongs(),
+			seconds(scanEnd - loadStart), seconds(scanStart - loadStart), seconds(scanEnd - scanStart));
 		if (completed) {
 			// A partial scan would drop the songs it did not reach from the cache
 			SongCache::save(cacheFile, std::move(cacheEntries), std::move(failureEntries));
