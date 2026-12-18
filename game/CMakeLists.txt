@@ -303,7 +303,7 @@ else()
 endif()
 
 if(APPLE)
-	list(APPEND LIBS "-framework Accelerate -framework CoreFoundation")
+	list(APPEND LIBS "-framework Accelerate -framework CoreFoundation -framework IOKit")
 endif()
 
 find_package(Threads)
