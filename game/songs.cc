@@ -12,6 +12,7 @@
 #include "profiler.hh"
 #include "song.hh"
 #include "songcache.hh"
+#include "songscanner.hh"
 
 #include "songorder/artist_song_order.hh"
 #include "songorder/creator_song_order.hh"
@@ -108,26 +109,35 @@ void Songs::reload_internal() {
 		// Cache entries of the songs found, made as each is found: once in m_songs, the UI thread may change a song
 		auto cacheEntries = nlohmann::json::array();
 		auto failureEntries = nlohmann::json::array();  // Files rejected by the parser
-		for (auto it = paths.begin(); m_loading && it != paths.end(); ++it) { //loop through stored directories from config
-			std::string msg{fmt::format("Scanning directory={}.", *it)};
+		std::vector<fs::path> roots;
+		for (auto const& path: paths) {
 			try {
-				if (!fs::is_directory(*it)) {
-					SpdLogger::info(LogSystem::SONGS, "Not scanning directory={} (no such directory).", *it);
+				if (!fs::is_directory(path)) {
+					SpdLogger::info(LogSystem::SONGS, "Not scanning directory={} (no such directory).", path);
 					continue;
 				}
-				size_t count = loadedSongs();
-				auto start = std::chrono::high_resolution_clock::now();
-				reload_internal(*it, cache, cacheEntries, failureEntries);
-				auto end = std::chrono::high_resolution_clock::now();
-				size_t diff = loadedSongs() - count;
-				if (diff > 0 && m_loading) {
-					fmt::format_to(std::back_inserter(msg), "\n{}Loaded {} songs in {}ms.", SpdLogger::newLineDec, diff, std::chrono::duration<double, std::milli>(end - start).count());
-					SpdLogger::info(LogSystem::SONGS, msg);
+				if (fs::is_empty(path)) {
+					SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", path);
+					continue;
 				}
+				roots.push_back(path);
 			} catch (std::exception& e) {
-				fmt::format_to(std::back_inserter(msg), "\n{}Error scanning folder. Exception={}", SpdLogger::newLineDec, e.what());
-				SpdLogger::error(LogSystem::SONGS, msg);
+				SpdLogger::error(LogSystem::SONGS, "Scanning directory={}.\n{}Error scanning folder. Exception={}", path, SpdLogger::newLineDec, e.what());
 			}
+		}
+
+		std::vector<std::size_t> loadedPerRoot(roots.size());  // Under m_mutex, like the entries
+		SongScanner::Options options;
+		options.threadsPerVolume = config["paths/scan_threads"].ui();
+		SongScanner(m_loading, options).scan(roots, [&](std::size_t root, fs::path const& file) {
+			if (loadSong(file, cache, cacheEntries, failureEntries)) {
+				std::unique_lock<std::shared_mutex> l(m_mutex);
+				++loadedPerRoot[root];
+			}
+		});
+		for (std::size_t root = 0; m_loading && root < roots.size(); ++root) {
+			if (loadedPerRoot[root] > 0)
+				SpdLogger::info(LogSystem::SONGS, "Scanning directory={}.\n{}Loaded {} songs.", roots[root], SpdLogger::newLineDec, loadedPerRoot[root]);
 		}
 		prof("build-list");
 
@@ -147,82 +157,65 @@ void Songs::reload_internal() {
 	doneLoading = true;
 }
 
-static std::regex song_expression(R"((\.txt|\.lrc|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
-static std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
-
-void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
-	try {
-		//if (fs::is_empty(parent)) {
-		//	SpdLogger::notice(LogSystem::SONGS, "Empty directory={}, skipping from song search.", parent);
-		//	return;
-		//}
-		auto iterator = fs::recursive_directory_iterator(parent, fs::directory_options::follow_directory_symlink);
-		auto maxDepth = iterator.depth() + 10;
-		for (; iterator != fs::recursive_directory_iterator(); ++iterator) { //loop through files
-			auto const& dir = *iterator;
-			if (!m_loading) return; // early return in case scanning is long and user wants to exit quickly
-			if (dir.is_directory()) {
-				// Don't descend any deeper: skipping only the files would still walk cyclic symlinks forever
-				if (iterator.depth() >= maxDepth) {
-					SpdLogger::info(LogSystem::SONGS, ">>> Not scanning for songs on {}, maximum depth reached (possibly due to cyclic symlinks.)", dir.path());
-					iterator.disable_recursion_pending();
-				}
-				continue;
-			}
-			auto const p = dir.path();
-			auto const filename = p.filename().string();
-
-			if (regex_search(filename, ignoredFiles)) {
-				SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", filename);
-				continue; // skip trying to load these files (which causes an exception log)
-			}
-
-			if (!regex_search(filename, song_expression)) {
-				continue; //if the folder does not contain any of the requested files, ignore it
-			}
-			if (p.parent_path().filename() == "smmtools_work") {
-				continue; // Soramimi Karaoke Maker working files (untimed drafts and duplicates)
-			}
-			if (auto const failure = cache.failures.find(p); failure != cache.failures.end() && failure->second.isCurrent(p)) {
-				SpdLogger::info(LogSystem::SONGS, "Skipping file={}, which could not be loaded last time and has not changed since. Error={}", p, failure->second.error);
-				failureEntries.push_back(failure->second.toJson(p));
-				continue;
-			}
-			// Before parsing, so that a file changed during the parse is not taken as unchanged next time
-			auto const mtime = lastWriteTime(p);
-			auto const folderMtime = Song::folderTime(p);
-			try { //found song file, make a new song with it.
-				auto song = std::shared_ptr<Song>{};
-				auto match = cache.songs.find(p);
-				if (match == cache.songs.end()) {
-					SpdLogger::info(LogSystem::SONGS, "Found song={}, which was not present in the cache.", p);
-				}
-				else if (match->second->cacheIsCurrent()) {
-					song = match->second;
-				}
-				else {
-					SpdLogger::info(LogSystem::SONGS, "Song={} or its folder has been modified on disk, re-reading.", p);
-				}
-				if (!song) song = std::make_shared<Song>(p.parent_path(), p);
-				cacheEntries.push_back(song->toCacheJson());  // Before the UI thread can see the song
-				//std::unique_lock<std::shared_mutex> l(m_mutex);
-				m_songs.emplace_back(song); //put it in the database, if found twice will appear in double
-				//m_database.addSong(song);
-				m_dirty = true;
-			} catch (SongParserException const& e) {
-				SpdLogger::warn(LogSystem::SONGS, "{}", e);
-				// Remembered only if the file could be read: a read error may be gone by the next start
-				if (mtime != 0 && std::ifstream(p).is_open()) {
-					failureEntries.push_back(SongCache::Failure{mtime, folderMtime, fmt::format("line {}: {}", e.line(), e.what())}.toJson(p));
-				}
-			} catch (std::exception const& e) {
-				// One song must not end the scan of the whole folder
-				SpdLogger::error(LogSystem::SONGS, "Error loading song={}. Exception={}", p, e.what());
-			}
+// Runs on the song scanning threads, several at once: cacheEntries and failureEntries are shared, so they are
+// changed only under m_mutex, like m_songs.
+bool Songs::loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
+	static std::regex const expression(R"((\.txt|\.lrc|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
+	static std::regex const ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
+	std::string const filename = p.filename().string();
+	if (!regex_search(filename, expression)) {
+		return false; //if the folder does not contain any of the requested files, ignore it
+	}
+	if (regex_search(filename, ignoredFiles)) {
+		SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", filename);
+		return false; // skip trying to load these files (which causes an exception log)
+	}
+	if (p.parent_path().filename() == "smmtools_work") {
+		return false; // Soramimi Karaoke Maker working files (untimed drafts and duplicates)
+	}
+	if (auto const failure = cache.failures.find(p); failure != cache.failures.end() && failure->second.isCurrent(p)) {
+		SpdLogger::info(LogSystem::SONGS, "Skipping file={}, which could not be loaded last time and has not changed since. Error={}", p, failure->second.error);
+		auto entry = failure->second.toJson(p);
+		std::unique_lock<std::shared_mutex> l(m_mutex);
+		failureEntries.push_back(std::move(entry));
+		return false;
+	}
+	// Before parsing, so that a file changed during the parse is not taken as unchanged next time
+	auto const mtime = lastWriteTime(p);
+	auto const folderMtime = Song::folderTime(p);
+	try { //found song file, make a new song with it.
+		auto song = std::shared_ptr<Song>{};
+		auto match = cache.songs.find(p);
+		if (match == cache.songs.end()) {
+			SpdLogger::info(LogSystem::SONGS, "Found song={}, which was not present in the cache.", p);
+		}
+		else if (match->second->cacheIsCurrent()) {
+			song = match->second;
+		}
+		else {
+			SpdLogger::info(LogSystem::SONGS, "Song={} or its folder has been modified on disk, re-reading.", p);
+		}
+		if (!song) song = std::make_shared<Song>(p.parent_path(), p);
+		auto entry = song->toCacheJson();  // Before the UI thread can see the song
+		std::unique_lock<std::shared_mutex> l(m_mutex);
+		cacheEntries.push_back(std::move(entry));
+		m_songs.emplace_back(song); //put it in the database, if found twice will appear in double
+		//m_database.addSong(song);
+		m_dirty = true;
+		return true;
+	} catch (SongParserException const& e) {
+		SpdLogger::warn(LogSystem::SONGS, "{}", e);
+		// Remembered only if the file could be read: a read error may be gone by the next start
+		if (mtime != 0 && std::ifstream(p).is_open()) {
+			auto entry = SongCache::Failure{mtime, folderMtime, fmt::format("line {}: {}", e.line(), e.what())}.toJson(p);
+			std::unique_lock<std::shared_mutex> l(m_mutex);
+			failureEntries.push_back(std::move(entry));
 		}
 	} catch (std::exception const& e) {
-		SpdLogger::error(LogSystem::SONGS, "Error accessing {}. Exception={}", parent, e.what());
+		// One song must not end the scan of the whole folder
+		SpdLogger::error(LogSystem::SONGS, "Error loading song={}. Exception={}", p, e.what());
 	}
+	return false;
 }
 
 /// Store currently selected song on construction and restore the selection on destruction

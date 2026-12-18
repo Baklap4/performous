@@ -507,6 +507,11 @@ to save the current settings to XML.
 		<short>Default Song folders</short>
 		<long>Where to recursively look for songs. DATADIR at the beginning means all Performous data folders.</long>
 	</entry>
+	<entry name="paths/scan_threads" type="uint" value="0">
+		<limits min="0" max="32" step="1" />
+		<short>Song scanning threads per drive</short>
+		<long>0 picks by drive type: one thread on a hard disk or an undetected drive, several on a solid state drive. Any other number is used on every drive, e.g. 1 to scan one folder at a time.</long>
+	</entry>
 	<entry name="paths/system" type="string_list">
 		<short>Base folders for data</short>
 		<long>System defaults are included automatically. Additional paths can be added here.</long>

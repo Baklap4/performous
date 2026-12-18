@@ -32,6 +32,7 @@ set(SOURCE_FILES
 	"previewbeatstest.cc"
 	"singsessionsetuptest.cc"
 	"songparserfactorytest.cc"
+	"songscannertest.cc"
 	"smsongparsertest.cc"
 	"songcachetest.cc"
 	"songitemstest.cc"
@@ -79,6 +80,7 @@ set(GAME_SOURCES
 	"../game/previewbeats.cc"
 	"../game/singsessionsetup.cc"
 	"../game/relative_date.cc"
+	"../game/storage.cc"
 	"../game/tone.cc"
 	"../game/util.cc"
 	"../game/vocalengine.cc"
@@ -98,6 +100,7 @@ set(GAME_SOURCES
 	"../game/songparser-xml.cc"
 	"../game/songparserfactory.cc"
 	"../game/songparserutil.cc"
+	"../game/songscanner.cc"
 	"../game/unicode.cc"
 )
 
@@ -163,7 +166,7 @@ if(GTest_FOUND)
 	target_include_directories(performous_test PRIVATE ${SDL2_INCLUDE_DIRS}) # Newer SDL versions have proper CMake targets making this unnecessary, but we can't take it for granted.
 
 	if(APPLE)
-	target_link_libraries(performous_test PRIVATE "-framework CoreFoundation")
+	target_link_libraries(performous_test PRIVATE "-framework CoreFoundation -framework IOKit")
 	endif()
 
 	gtest_discover_tests(performous_test PROPERTIES TEST_DISCOVERY_TIMEOUT 30)

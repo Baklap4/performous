@@ -88,7 +88,9 @@ class Songs {
 	void reload_internal();
 	/// Scan one songs folder; appends the cache entry of each song found to cacheEntries, and of each file the parser
 	/// rejected to failureEntries
-	void reload_internal(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
+	/// Loads the song in p, from the cache if it is unchanged there, and adds it. False if p is no song or fails to load.
+	/// Called from the song scanning threads, several at once.
+	bool loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);
@@ -96,8 +98,8 @@ class Songs {
 	class RestoreSel;
 	std::string m_songlist;
 	// Careful the m_songs needs to be correctly locked when accessed, and
-	// especially, the reload_internal thread expects to be the only thread
-	// to modify this member (any other thread may read it).
+	// especially, only reload_internal and the song scanning threads it starts
+	// modify this member, always under a unique lock (any other thread may read it).
 	SongCollection m_songs, m_filtered;
 	AnimValue m_updateTimer;
 	AnimAcceleration math_cover;

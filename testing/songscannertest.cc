@@ -1,0 +1,186 @@
+#include "common.hh"
+
+#include "game/songscanner.hh"
+#include "game/storage.hh"
+
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <mutex>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+// These tests scan small generated folder trees in the system's temporary folder,
+// laid out like a song library: <root>/<language>/<artist>/<artist> - <title>/<files>.
+
+namespace {
+	/// A folder tree that is removed again when the test ends
+	class TempTree {
+	public:
+		TempTree() {
+			std::random_device random;
+			m_base = fs::temp_directory_path() / ("performous-songscanner-" + std::to_string(random()));
+			fs::create_directories(m_base);
+		}
+		~TempTree() {
+			std::error_code ec;
+			fs::remove_all(m_base, ec);
+		}
+		TempTree(TempTree const&) = delete;
+		TempTree& operator=(TempTree const&) = delete;
+
+		fs::path const& base() const { return m_base; }
+
+		fs::path addFile(fs::path const& relative) {
+			fs::path const file = m_base / relative;
+			fs::create_directories(file.parent_path());
+			fs::ofstream(file) << "#TITLE:test\n";
+			return file;
+		}
+
+		/// A library root with languages x artists x songs, each song a txt and an mp3
+		std::vector<fs::path> addLibrary(std::string const& root, int languages, int artists, int songs) {
+			std::vector<fs::path> files;
+			for (int l = 0; l < languages; ++l)
+				for (int a = 0; a < artists; ++a)
+					for (int s = 0; s < songs; ++s) {
+						std::string const artist = "Artist " + std::to_string(a);
+						fs::path const song = fs::path(root) / ("Language " + std::to_string(l)) / artist / (artist + " - Song " + std::to_string(s));
+						files.push_back(addFile(song / "song.txt"));
+						files.push_back(addFile(song / "song.mp3"));
+					}
+			return files;
+		}
+
+	private:
+		fs::path m_base;
+	};
+
+	using Found = std::vector<std::pair<std::size_t, fs::path>>;
+
+	Found scan(std::vector<fs::path> const& roots, SongScanner::Options options, std::atomic<bool> const& keepGoing) {
+		std::mutex mutex;
+		Found found;
+		SongScanner(keepGoing, options).scan(roots, [&](std::size_t root, fs::path const& file) {
+			std::lock_guard<std::mutex> l(mutex);
+			found.emplace_back(root, file);
+		});
+		std::sort(found.begin(), found.end());
+		return found;
+	}
+
+	Found scan(std::vector<fs::path> const& roots, unsigned threads) {
+		std::atomic<bool> keepGoing{true};
+		SongScanner::Options options;
+		options.threadsPerVolume = threads;
+		return scan(roots, options, keepGoing);
+	}
+
+	Found expected(std::vector<std::vector<fs::path>> const& filesPerRoot) {
+		Found found;
+		for (std::size_t root = 0; root < filesPerRoot.size(); ++root)
+			for (auto const& file: filesPerRoot[root])
+				found.emplace_back(root, file);
+		std::sort(found.begin(), found.end());
+		return found;
+	}
+}
+
+TEST(UnitTest_SongScanner, finds_every_file_once_with_one_thread) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 3, 4, 2);
+	EXPECT_EQ(scan({tree.base() / "Library"}, 1), expected({files}));
+}
+
+TEST(UnitTest_SongScanner, finds_every_file_once_with_several_threads) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 3, 4, 2);
+	EXPECT_EQ(scan({tree.base() / "Library"}, 6), expected({files}));
+}
+
+TEST(UnitTest_SongScanner, reports_the_root_each_file_was_found_under) {
+	TempTree tree;
+	auto const english = tree.addLibrary("English", 1, 3, 2);
+	auto const dutch = tree.addLibrary("Dutch", 1, 2, 3);
+	EXPECT_EQ(scan({tree.base() / "English", tree.base() / "Dutch"}, 4), expected({english, dutch}));
+}
+
+TEST(UnitTest_SongScanner, picks_threads_by_drive_type) {
+	EXPECT_EQ(SongScanner::threadsFor(storage::DriveType::Rotational, 0), 1u);
+	EXPECT_EQ(SongScanner::threadsFor(storage::DriveType::Unknown, 0), 1u);
+	EXPECT_THAT(SongScanner::threadsFor(storage::DriveType::SolidState, 0), Ge(2u));
+	EXPECT_THAT(SongScanner::threadsFor(storage::DriveType::SolidState, 0), Le(8u));
+}
+
+TEST(UnitTest_SongScanner, configured_threads_apply_to_every_drive_type) {
+	EXPECT_EQ(SongScanner::threadsFor(storage::DriveType::Rotational, 4), 4u);
+	EXPECT_EQ(SongScanner::threadsFor(storage::DriveType::Unknown, 4), 4u);
+	EXPECT_EQ(SongScanner::threadsFor(storage::DriveType::SolidState, 1), 1u);
+}
+
+// As before the scanner: a folder listed twice, or inside another listed folder, has its songs found twice
+TEST(UnitTest_SongScanner, scans_a_folder_listed_twice_twice) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 1, 2, 1);
+	EXPECT_EQ(scan({tree.base() / "Library", tree.base() / "Library"}, 3), expected({files, files}));
+}
+
+TEST(UnitTest_SongScanner, stops_descending_at_the_maximum_depth) {
+	TempTree tree;
+	auto const top = tree.addFile("Root/top.txt");
+	auto const one = tree.addFile("Root/a/one.txt");
+	auto const two = tree.addFile("Root/a/b/two.txt");
+	tree.addFile("Root/a/b/c/three.txt");
+	std::atomic<bool> keepGoing{true};
+	SongScanner::Options options;
+	options.maxDepth = 2;
+	options.threadsPerVolume = 2;
+	EXPECT_EQ(scan({tree.base() / "Root"}, options, keepGoing), expected({{top, one, two}}));
+}
+
+TEST(UnitTest_SongScanner, finds_nothing_once_stopped) {
+	TempTree tree;
+	tree.addLibrary("Library", 2, 2, 2);
+	std::atomic<bool> keepGoing{false};
+	EXPECT_THAT(scan({tree.base() / "Library"}, SongScanner::Options{}, keepGoing), IsEmpty());
+}
+
+TEST(UnitTest_SongScanner, stops_while_scanning) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 4, 4, 4);
+	std::atomic<bool> keepGoing{true};
+	std::atomic<std::size_t> handled{0};
+	SongScanner::Options options;
+	options.threadsPerVolume = 4;
+	SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [&](std::size_t, fs::path const&) {
+		if (++handled == 10)
+			keepGoing = false;
+	});
+	EXPECT_THAT(handled.load(), Lt(files.size()));
+}
+
+TEST(UnitTest_SongScanner, survives_a_root_that_is_gone) {
+	TempTree tree;
+	auto const files = tree.addLibrary("Library", 1, 2, 1);
+	EXPECT_EQ(scan({tree.base() / "Missing", tree.base() / "Library"}, 2), expected({{}, files}));
+}
+
+TEST(UnitTest_Storage, folders_on_one_volume_share_it) {
+	TempTree tree;
+	tree.addFile("a/x.txt");
+	tree.addFile("b/y.txt");
+	auto const a = storage::volumeOf(tree.base() / "a");
+	auto const b = storage::volumeOf(tree.base() / "b");
+	EXPECT_FALSE(a.id.empty());
+	EXPECT_EQ(a.id, b.id);
+	EXPECT_EQ(a.type, b.type);
+}
+
+TEST(UnitTest_Storage, a_missing_folder_is_unknown) {
+	TempTree tree;
+	auto const volume = storage::volumeOf(tree.base() / "does" / "not" / "exist");
+	EXPECT_FALSE(volume.id.empty());
+	EXPECT_FALSE(volume.name.empty());
+}
