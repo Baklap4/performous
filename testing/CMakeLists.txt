@@ -61,6 +61,7 @@ set(GAME_SOURCES
 	"../game/dynamicnotegraphscaler.cc"
 	"../game/execname.cc"
 	"../game/fixednotegraphscaler.cc"
+	"../game/filefacts.cc"
 	"../game/fs.cc"
 	"../game/gamerecorder.cc"
 	"../game/guitarengine.cc"
