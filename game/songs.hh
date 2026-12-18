@@ -86,11 +86,12 @@ class Songs {
   private:
 	void dumpSongs_internal(nlohmann::json const& cacheEntries) const;
 	void reload_internal();
-	/// Scan one songs folder; appends the cache entry of each song found to cacheEntries, and of each file the parser
-	/// rejected to failureEntries
-	/// Loads the song in p, from the cache if it is unchanged there, and adds it. False if p is no song or fails to load.
+	/// Where loadSong got a song from, or NotLoaded if the file is no song or could not be loaded
+	enum class SongSource { NotLoaded, Cache, Changed, New };
+	/// Loads the song in p, from the cache if it is unchanged there, and adds it. Appends its cache entry to
+	/// cacheEntries, or, if the parser rejects the file, an entry to failureEntries.
 	/// Called from the song scanning threads, several at once.
-	bool loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
+	SongSource loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);

@@ -129,14 +129,18 @@ void Songs::reload_internal() {
 			}
 		}
 
-		std::vector<std::size_t> loadedPerRoot(roots.size());  // Under m_mutex, like the entries
+		// Under m_mutex, like the entries
+		std::vector<std::size_t> loadedPerRoot(roots.size());
+		std::size_t fromCache = 0, changed = 0, added = 0;
 		SongScanner::Options options;
 		options.threadsPerVolume = config["paths/scan_threads"].ui();
 		SongScanner(m_loading, options).scan(roots, [&](std::size_t root, fs::path const& file) {
-			if (loadSong(file, cache, cacheEntries, failureEntries)) {
-				std::unique_lock<std::shared_mutex> l(m_mutex);
-				++loadedPerRoot[root];
-			}
+			auto const source = loadSong(file, cache, cacheEntries, failureEntries);
+			if (source == SongSource::NotLoaded)
+				return;
+			std::unique_lock<std::shared_mutex> l(m_mutex);
+			++loadedPerRoot[root];
+			++(source == SongSource::Cache ? fromCache : source == SongSource::Changed ? changed : added);
 		});
 		for (std::size_t root = 0; m_loading && root < roots.size(); ++root) {
 			if (loadedPerRoot[root] > 0)
@@ -151,6 +155,8 @@ void Songs::reload_internal() {
 		auto const seconds = [](SongClock::duration d) { return std::chrono::duration<double>(d).count(); };
 		SpdLogger::notice(LogSystem::SONGS, "Done. Loaded {} songs in {:.1f} s (cache {:.1f} s, scan {:.1f} s).", loadedSongs(),
 			seconds(scanEnd - loadStart), seconds(scanStart - loadStart), seconds(scanEnd - scanStart));
+		// One line instead of one per song: on a first start that would be every song, and each line costs a disk access
+		SpdLogger::notice(LogSystem::SONGCACHE, "Songs from the cache={}, changed on disk and re-read={}, not in the cache before={}.", fromCache, changed, added);
 		if (completed) {
 			// A partial scan would drop the songs it did not reach from the cache
 			SongCache::save(cacheFile, std::move(cacheEntries), std::move(failureEntries));
@@ -165,41 +171,41 @@ void Songs::reload_internal() {
 
 // Runs on the song scanning threads, several at once: cacheEntries and failureEntries are shared, so they are
 // changed only under m_mutex, like m_songs.
-bool Songs::loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
+Songs::SongSource Songs::loadSong(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
 	static std::regex const expression(R"((\.txt|\.lrc|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
 	static std::regex const ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
 	std::string const filename = p.filename().string();
 	if (!regex_search(filename, expression)) {
-		return false; //if the folder does not contain any of the requested files, ignore it
+		return SongSource::NotLoaded; //if the folder does not contain any of the requested files, ignore it
 	}
 	if (regex_search(filename, ignoredFiles)) {
 		SpdLogger::debug(LogSystem::SONGS, "Ignoring metadata/backup file {}", filename);
-		return false; // skip trying to load these files (which causes an exception log)
+		return SongSource::NotLoaded; // skip trying to load these files (which causes an exception log)
 	}
 	if (p.parent_path().filename() == "smmtools_work") {
-		return false; // Soramimi Karaoke Maker working files (untimed drafts and duplicates)
+		return SongSource::NotLoaded; // Soramimi Karaoke Maker working files (untimed drafts and duplicates)
 	}
 	if (auto const failure = cache.failures.find(p); failure != cache.failures.end() && failure->second.isCurrent(p)) {
 		SpdLogger::info(LogSystem::SONGS, "Skipping file={}, which could not be loaded last time and has not changed since. Error={}", p, failure->second.error);
 		auto entry = failure->second.toJson(p);
 		std::unique_lock<std::shared_mutex> l(m_mutex);
 		failureEntries.push_back(std::move(entry));
-		return false;
+		return SongSource::NotLoaded;
 	}
 	// Before parsing, so that a file changed during the parse is not taken as unchanged next time
 	auto const mtime = lastWriteTime(p);
 	auto const folderMtime = Song::folderTime(p);
 	try { //found song file, make a new song with it.
 		auto song = std::shared_ptr<Song>{};
+		auto source = SongSource::New;  // Counted, not logged per song: on a first start, that would be every song
 		auto match = cache.songs.find(p);
-		if (match == cache.songs.end()) {
-			SpdLogger::info(LogSystem::SONGS, "Found song={}, which was not present in the cache.", p);
-		}
-		else if (match->second->cacheIsCurrent()) {
+		if (match != cache.songs.end() && match->second->cacheIsCurrent()) {
 			song = match->second;
+			source = SongSource::Cache;
 		}
-		else {
+		else if (match != cache.songs.end()) {
 			SpdLogger::info(LogSystem::SONGS, "Song={} or its folder has been modified on disk, re-reading.", p);
+			source = SongSource::Changed;
 		}
 		if (!song) song = std::make_shared<Song>(p.parent_path(), p);
 		auto entry = song->toCacheJson();  // Before the UI thread can see the song
@@ -208,7 +214,7 @@ bool Songs::loadSong(fs::path const& p, SongCache::Contents const& cache, nlohma
 		m_songs.emplace_back(song); //put it in the database, if found twice will appear in double
 		//m_database.addSong(song);
 		m_dirty = true;
-		return true;
+		return source;
 	} catch (SongParserException const& e) {
 		SpdLogger::warn(LogSystem::SONGS, "{}", e);
 		// Remembered only if the file could be read: a read error may be gone by the next start
@@ -221,7 +227,7 @@ bool Songs::loadSong(fs::path const& p, SongCache::Contents const& cache, nlohma
 		// One song must not end the scan of the whole folder
 		SpdLogger::error(LogSystem::SONGS, "Error loading song={}. Exception={}", p, e.what());
 	}
-	return false;
+	return SongSource::NotLoaded;
 }
 
 /// Store currently selected song on construction and restore the selection on destruction
