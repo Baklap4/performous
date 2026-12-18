@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <mutex>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -165,6 +167,48 @@ TEST(UnitTest_SongScanner, survives_a_root_that_is_gone) {
 	TempTree tree;
 	auto const files = tree.addLibrary("Library", 1, 2, 1);
 	EXPECT_EQ(scan({tree.base() / "Missing", tree.base() / "Library"}, 2), expected({{}, files}));
+}
+
+TEST(UnitTest_SongScanner, reports_every_root_as_finished_in_order) {
+	TempTree tree;
+	tree.addLibrary("English", 2, 2, 2);
+	tree.addLibrary("Dutch", 1, 2, 1);
+	std::atomic<bool> keepGoing{true};
+	SongScanner::Options options;
+	options.threadsPerVolume = 3;
+	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "English", tree.base() / "Dutch"}, [](std::size_t, fs::path const&) {});
+	ASSERT_EQ(reports.size(), 2u);
+	for (auto const& report: reports) {
+		EXPECT_TRUE(report.finished);
+		EXPECT_EQ(report.threads, 3u);
+		EXPECT_THAT(report.start, Ge(0.0));
+		EXPECT_THAT(report.end, Ge(report.start));
+		EXPECT_FALSE(report.volume.id.empty());
+	}
+	EXPECT_EQ(reports[0].volume.id, reports[1].volume.id);
+}
+
+TEST(UnitTest_SongScanner, reports_a_root_ends_after_its_last_file) {
+	TempTree tree;
+	tree.addLibrary("Library", 2, 2, 1);
+	std::atomic<bool> keepGoing{true};
+	SongScanner::Options options;
+	options.threadsPerVolume = 1;
+	auto const reports = SongScanner(keepGoing, options).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	});
+	ASSERT_EQ(reports.size(), 1u);
+	EXPECT_TRUE(reports[0].finished);
+	EXPECT_THAT(reports[0].end - reports[0].start, Ge(8 * 0.005 * 0.9));  // 8 files of at least 5 ms each
+}
+
+TEST(UnitTest_SongScanner, reports_a_stopped_scan_as_unfinished) {
+	TempTree tree;
+	tree.addLibrary("Library", 2, 2, 2);
+	std::atomic<bool> keepGoing{false};
+	auto const reports = SongScanner(keepGoing).scan({tree.base() / "Library"}, [](std::size_t, fs::path const&) {});
+	ASSERT_EQ(reports.size(), 1u);
+	EXPECT_FALSE(reports[0].finished);
 }
 
 TEST(UnitTest_Storage, folders_on_one_volume_share_it) {

@@ -30,8 +30,18 @@ class SongScanner {
 	// Not a default argument: GCC can't use Options' member initializers inside SongScanner itself
 	explicit SongScanner(std::atomic<bool> const& keepGoing);
 
+	/// How the scan of one root went, for the log
+	struct RootReport {
+		storage::Volume volume;  ///< The volume the root is on
+		unsigned threads = 0;  ///< How many threads scanned that volume
+		bool finished = false;  ///< False if the scan was stopped before all of the root was scanned
+		double start = 0.0;  ///< Seconds after the scan began, when the first folder of the root was taken up
+		double end = 0.0;  ///< Seconds after the scan began, when the last folder of the root was done
+	};
+
 	/// Scans all roots and returns when every file has been handled, or the scan has been stopped.
-	void scan(std::vector<fs::path> const& roots, FileHandler const& onFile) const;
+	/// Returns one report per root, in the same order.
+	std::vector<RootReport> scan(std::vector<fs::path> const& roots, FileHandler const& onFile) const;
 
 	/// How many workers scan one volume.
 	static unsigned threadsFor(storage::DriveType type, unsigned configured);

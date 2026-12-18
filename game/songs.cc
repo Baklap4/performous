@@ -134,7 +134,7 @@ void Songs::reload_internal() {
 		std::size_t fromCache = 0, changed = 0, added = 0;
 		SongScanner::Options options;
 		options.threadsPerVolume = config["paths/scan_threads"].ui();
-		SongScanner(m_loading, options).scan(roots, [&](std::size_t root, fs::path const& file) {
+		auto const reports = SongScanner(m_loading, options).scan(roots, [&](std::size_t root, fs::path const& file) {
 			auto const source = loadSong(file, cache, cacheEntries, failureEntries);
 			if (source == SongSource::NotLoaded)
 				return;
@@ -142,10 +142,6 @@ void Songs::reload_internal() {
 			++loadedPerRoot[root];
 			++(source == SongSource::Cache ? fromCache : source == SongSource::Changed ? changed : added);
 		});
-		for (std::size_t root = 0; m_loading && root < roots.size(); ++root) {
-			if (loadedPerRoot[root] > 0)
-				SpdLogger::info(LogSystem::SONGS, "Scanning directory={}.\n{}Loaded {} songs.", roots[root], SpdLogger::newLineDec, loadedPerRoot[root]);
-		}
 		prof("build-list");
 		auto const scanEnd = SongClock::now();
 
@@ -157,6 +153,16 @@ void Songs::reload_internal() {
 			seconds(scanEnd - loadStart), seconds(scanStart - loadStart), seconds(scanEnd - scanStart));
 		// One line instead of one per song: on a first start that would be every song, and each line costs a disk access
 		SpdLogger::notice(LogSystem::SONGCACHE, "Songs from the cache={}, changed on disk and re-read={}, not in the cache before={}.", fromCache, changed, added);
+		// Per song folder from the configuration, after the totals, so that it is all together at the end of the log.
+		// Times are from the start of the scan: on a hard disk the folders take turns, on a solid state drive they overlap.
+		for (std::size_t root = 0; root < roots.size(); ++root) {
+			auto const& report = reports[root];
+			std::string const times = report.finished
+				? fmt::format("start={:.1f} s end={:.1f} s took={:.1f} s", report.start, report.end, report.end - report.start)
+				: std::string("start=- end=- took=- (not finished)");
+			SpdLogger::notice(LogSystem::SONGS, "Song path: songs={} {} volume={} ({}) threads={} path={}", loadedPerRoot[root], times,
+				report.volume.name, storage::toString(report.volume.type), report.threads, roots[root]);
+		}
 		if (completed) {
 			// A partial scan would drop the songs it did not reach from the cache
 			SongCache::save(cacheFile, std::move(cacheEntries), std::move(failureEntries));
