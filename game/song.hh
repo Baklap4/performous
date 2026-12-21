@@ -50,8 +50,8 @@ class ScreenSing;
 *
 * Song itself knows nothing about any particular file format. Parsing is delegated: SongParserFactory
 * (songparserfactory.hh) sniffs the file content and builds the matching ISongParser (isongparser.hh)
-* implementation -- TxtSongParser, IniSongParser, XmlSongParser, SmSongParser
-* or AssSongParser (songparser-{txt,ini,xml,sm,ass}.*). INI songs have no notes of their own; they pull them from a companion
+* implementation -- TxtSongParser, IniSongParser, XmlSongParser, SmSongParser,
+* AssSongParser or SoraSongParser (songparser-{txt,ini,xml,sm,ass,sora}.*). INI songs have no notes of their own; they pull them from a companion
 * MIDI file via the free functions in midiparser.*. Logic shared across formats (BPM/timing math, the
 * header-then-notes control flow, file auto-detection) lives as free functions under SongParserUtil
 * (songparserutil.*) rather than in a shared base class, so each format parser only carries the state it
@@ -70,7 +70,7 @@ public:
 	enum class LoadStatus { NONE = 0, HEADER = 1, FULL = 2, PARSERERROR = -1 } loadStatus = LoadStatus::NONE;
 	/// status of song
 	enum class Status { NORMAL, INSTRUMENTAL_BREAK, FINISHED };
-	enum class Type { NONE, TXT, XML, INI, SM, ASS } type = Type::NONE;  ///< Set by SongParserFactory once the file format is known.
+	enum class Type { NONE, TXT, XML, INI, SM, ASS, SORA } type = Type::NONE;  ///< Set by SongParserFactory once the file format is known.
 	VocalTracks vocalTracks; ///< notes for the sing part
 	VocalTrack dummyVocal; ///< notes for the sing part
 	InstrumentTracks instrumentTracks; ///< guitar etc. notes for this song

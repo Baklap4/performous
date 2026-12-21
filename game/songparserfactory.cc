@@ -5,6 +5,7 @@
 #include "songparser-ass.hh"
 #include "songparser-ini.hh"
 #include "songparser-sm.hh"
+#include "songparser-sora.hh"
 #include "songparser-txt.hh"
 #include "songparser-xml.hh"
 #include "unicode.hh"
@@ -71,6 +72,10 @@ std::unique_ptr<ISongParser> SongParserFactory::create(Song& song) const {
 	if (AssSongParser::check(utf8)) {
 		song.type = Song::Type::ASS;
 		return std::make_unique<AssSongParser>(utf8);
+	}
+	if (SoraSongParser::check(utf8)) {
+		song.type = Song::Type::SORA;
+		return std::make_unique<SoraSongParser>(utf8);
 	}
 	throw SongParserException(song, "Does not look like a song file (wrong header)");
 }

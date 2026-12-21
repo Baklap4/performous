@@ -84,6 +84,7 @@ set(GAME_SOURCES
 	"../game/songparser-ass.cc"
 	"../game/songparser-ini.cc"
 	"../game/songparser-sm.cc"
+	"../game/songparser-sora.cc"
 	"../game/songparser-txt.cc"
 	"../game/songparser-xml.cc"
 	"../game/songparserfactory.cc"

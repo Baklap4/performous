@@ -84,53 +84,7 @@ void TxtSongParser::txtParse(Song& song) {
 		if (notes.empty()) song.eraseVocalTrack(name);
 	}
 
-	if (song.hasDuet()) {
-		bool skip;
-		Notes s1, s2, merged, finalDuet;
-		s1 = song.getVocalTrack(TrackName::VOCAL_LEAD).notes;
-		s2 = song.getVocalTrack(SongParserUtil::DUET_P2).notes;
-		std::merge(s1.begin(), s1.end(), s2.begin(), s2.end(), std::back_inserter(merged), Note::ltBegin);
-		VocalTracks const& tracks = song.vocalTracks;
-		std::string duetName = tracks.at(TrackName::VOCAL_LEAD).name + " & " + tracks.at(SongParserUtil::DUET_P2).name;
-		song.insertVocalTrack(SongParserUtil::DUET_BOTH, duetName);
-		VocalTrack& duetTrack = song.getVocalTrack(SongParserUtil::DUET_BOTH);
-		Notes& duetNotes = duetTrack.notes;
-		duetNotes.clear();
-
-		for (auto currentNote: merged) {
-			skip = false;
-			if (!finalDuet.empty()) {
-				if (currentNote.type == Note::Type::SLEEP) {
-					auto prevToLast = ++(finalDuet.rbegin());
-					if (finalDuet.size() >= 2 && prevToLast->type == Note::Type::SLEEP) {
-						SpdLogger::info(LogSystem::SONGPARSER, "TXT Parser ({}) -- Phrase formed by a single syllable is most likely our fault, We'll skip the break.", song.filename);
-						skip = true;
-					}
-				}
-				else {
-					if (Note::overlapping(finalDuet.back(),currentNote)) {
-						SpdLogger::info(LogSystem::SONGPARSER, "TXT Parser ({}) -- Will try to fix overlap (most likely between both singers) with a linebreak.", song.filename);
-						Note lineBreak = Note();
-						lineBreak.type = Note::Type::SLEEP;
-						double beatDur = getBPM(song, finalDuet.back().begin).step;
-						double newEnd = (currentNote.begin - 2*beatDur);
-						lineBreak.begin = lineBreak.end = newEnd;
-						if (finalDuet.back().type != Note::Type::SLEEP) {
-							finalDuet.back().end = newEnd;
-							if (currentNote.type == Note::Type::SLEEP) { skip = true; }
-							if (!skip) { finalDuet.push_back(lineBreak); }
-						}
-					}
-				}
-			}
-			if (!skip) { finalDuet.push_back(currentNote); }
-		}
-		auto finalNote = std::unique(finalDuet.begin(), finalDuet.end(), Note::equal);
-		finalDuet.erase(finalNote, finalDuet.end());
-		duetNotes.swap(finalDuet);
-		duetTrack.noteMin = std::min(song.getVocalTrack(TrackName::VOCAL_LEAD).noteMin, song.getVocalTrack(SongParserUtil::DUET_P2).noteMin);
-		duetTrack.noteMax = std::max(song.getVocalTrack(TrackName::VOCAL_LEAD).noteMax, song.getVocalTrack(SongParserUtil::DUET_P2).noteMax);
-	}
+	if (song.hasDuet()) buildDuetTrack(song);
 }
 
 bool TxtSongParser::txtParseField(Song& song, std::string const& line) {

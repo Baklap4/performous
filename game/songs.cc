@@ -145,7 +145,7 @@ void Songs::reload_internal() {
 	doneLoading = true;
 }
 
-static std::regex song_expression(R"((\.txt|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
+static std::regex song_expression(R"((\.txt|\.lrc|^song\.ini|^notes\.xml|\.sm|\.ass)$)", std::regex_constants::icase);
 static std::regex ignoredFiles("^(\\._.*|\\.\\#.*)$");  // skip MacOS meta, common backup files
 
 void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries) {
@@ -177,6 +177,9 @@ void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& c
 
 			if (!regex_search(filename, song_expression)) {
 				continue; //if the folder does not contain any of the requested files, ignore it
+			}
+			if (p.parent_path().filename() == "smmtools_work") {
+				continue; // Soramimi Karaoke Maker working files (untimed drafts and duplicates)
 			}
 			if (auto const failure = cache.failures.find(p); failure != cache.failures.end() && failure->second.isCurrent(p)) {
 				SpdLogger::info(LogSystem::SONGS, "Skipping file={}, which could not be loaded last time and has not changed since. Error={}", p, failure->second.error);

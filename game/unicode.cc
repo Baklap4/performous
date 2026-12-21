@@ -105,6 +105,12 @@ std::string UnicodeUtil::convertToUTF8 (std::string_view str, std::string _filen
 	return ret;
 }
 
+std::string UnicodeUtil::convertToUTF8From (std::string_view str, std::string const& charset) {
+	std::string ret;
+	getConverter(charset).convertToUTF16(str).toUTF8String(ret);
+	return ret;
+}
+
 bool UnicodeUtil::removeUTF8BOM(std::string_view& str) {
 	// Test for UTF-8 BOM (a three-byte sequence at the beginning of a file)
 	if (str.substr(0, 3) == "\xEF\xBB\xBF") {

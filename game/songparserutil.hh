@@ -5,6 +5,7 @@
 #include <functional>
 #include <istream>
 #include <string>
+#include <vector>
 
 namespace SongParserUtil {
 	const std::string DUET_P2 = "Duet singer";	// FIXME
@@ -34,6 +35,26 @@ namespace SongParserUtil {
 	void guessFiles(Song& song);
 	/// Merge per-singer vocal tracks into a combined "Together" track
 	void vocalsTogether(Song& song);
+	/// Who sings a lyric line, as decided by assignSingers()
+	enum class SingerTarget { P1, P2, BOTH };
+	/// A lyric line as input for assignSingers()
+	struct SingerLine {
+		double begin;  ///< Start of the first syllable, in seconds
+		double end;    ///< Start of the last syllable, in seconds: the line is busy until then
+		int voice;     ///< Who sings it (a colour, a style...), numbered from 0; -1 for a line everyone sings
+	};
+	/// Distribute lyric lines over the two singers Performous can show at once.
+	/// - Up to two voices: voice 0 is singer 1, voice 1 singer 2.
+	/// - More voices: whole voices are shared out, so each player keeps following the same voices. The biggest voice
+	///   is singer 1; each next voice goes to the singer where it clashes least with the voices already there. On a
+	///   tie it goes opposite the voices it takes turns with, then to the singer with fewer lines. A voice of one or
+	///   two lines is not a part of its own: in a song with only one real part it stays with singer 1 unless it
+	///   clashes there.
+	///   A line that still clashes with its singer's previous line moves to the other singer if that one is free.
+	/// Lines with voice -1 are for both singers.
+	std::vector<SingerTarget> assignSingers(std::vector<SingerLine> const& lines);
+	/// Build the DUET_BOTH track from VOCAL_LEAD and DUET_P2
+	void buildDuetTrack(Song& song);
 	/// Post-process notes after parsing: merge duet tracks, fix overlaps/empty sentences, compute score, add beat markers
 	void finalize(Song& song, unsigned tsPerBeat, unsigned tsEnd, double gap);
 

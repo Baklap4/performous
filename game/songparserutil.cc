@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
+#include <limits>
+#include <numeric>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -204,6 +207,143 @@ namespace SongParserUtil {
 			}
 		}
 		together.swap(notes);
+	}
+
+	std::vector<SingerTarget> assignSingers(std::vector<SingerLine> const& lines) {
+		std::vector<SingerTarget> targets(lines.size(), SingerTarget::BOTH);
+		int const voices = std::accumulate(lines.begin(), lines.end(), 0, [](int n, SingerLine const& l) { return std::max(n, l.voice + 1); });
+		if (voices <= 2) {
+			for (size_t i = 0; i < lines.size(); ++i) {
+				if (lines[i].voice == 0) targets[i] = SingerTarget::P1;
+				else if (lines[i].voice == 1) targets[i] = SingerTarget::P2;
+			}
+			return targets;
+		}
+		// A line is busy until its last syllable has started (plus a small margin), so a closing timestamp that lingers
+		// into the next line does not count as singing at the same time.
+		constexpr double margin = 0.03;
+		constexpr int minPartLines = 3;  // A voice with fewer lines is not a part of its own
+		auto const clash = [&](SingerLine const& a, SingerLine const& b) {
+			return std::max(a.begin, b.begin) < std::min(a.end, b.end) + margin;
+		};
+
+		// Whole voices first: the biggest voice is singer 1; every next voice, biggest first, goes to the singer where
+		// it clashes least with the voices already there. On a tie it goes opposite the voices it takes turns with, so
+		// voices that alternate also alternate on screen; then to the singer with fewer lines.
+		std::vector<int> count(static_cast<size_t>(voices), 0);
+		for (auto const& l: lines) if (l.voice >= 0) ++count[static_cast<size_t>(l.voice)];
+		std::vector<std::vector<int>> clashes(static_cast<size_t>(voices), std::vector<int>(static_cast<size_t>(voices), 0));
+		for (size_t i = 0; i < lines.size(); ++i) {
+			for (size_t j = i + 1; j < lines.size(); ++j) {
+				int const a = lines[i].voice, b = lines[j].voice;
+				if (a < 0 || b < 0 || a == b || !clash(lines[i], lines[j])) continue;
+				++clashes[static_cast<size_t>(a)][static_cast<size_t>(b)];
+				++clashes[static_cast<size_t>(b)][static_cast<size_t>(a)];
+			}
+		}
+		// How often a line of one voice directly follows a line of another
+		std::vector<std::vector<int>> turns(static_cast<size_t>(voices), std::vector<int>(static_cast<size_t>(voices), 0));
+		{
+			std::vector<size_t> byTime;
+			for (size_t i = 0; i < lines.size(); ++i) if (lines[i].voice >= 0) byTime.push_back(i);
+			std::stable_sort(byTime.begin(), byTime.end(), [&](size_t a, size_t b) { return lines[a].begin < lines[b].begin; });
+			for (size_t k = 1; k < byTime.size(); ++k) {
+				int const a = lines[byTime[k - 1]].voice, b = lines[byTime[k]].voice;
+				if (a == b) continue;
+				++turns[static_cast<size_t>(a)][static_cast<size_t>(b)];
+				++turns[static_cast<size_t>(b)][static_cast<size_t>(a)];
+			}
+		}
+		std::vector<int> byCount;
+		for (int v = 0; v < voices; ++v) if (count[static_cast<size_t>(v)] > 0) byCount.push_back(v);
+		std::stable_sort(byCount.begin(), byCount.end(), [&](int a, int b) { return count[static_cast<size_t>(a)] > count[static_cast<size_t>(b)]; });
+		std::vector<int> singerOf(static_cast<size_t>(voices), 0);
+		int singerLines[2] = { 0, 0 };
+		std::vector<int> placed;
+		// A song with two real parts is a duet anyway, so a small voice may go to singer 2 as well. With only one real
+		// part it stays with singer 1, so a line or two do not turn the song into a duet.
+		bool const duet = std::count_if(count.begin(), count.end(), [&](int c) { return c >= minPartLines; }) >= 2;
+		for (int v: byCount) {
+			int cost[2] = { 0, 0 }, turn[2] = { 0, 0 };
+			for (int w: placed) {
+				cost[singerOf[static_cast<size_t>(w)]] += clashes[static_cast<size_t>(v)][static_cast<size_t>(w)];
+				turn[singerOf[static_cast<size_t>(w)]] += turns[static_cast<size_t>(v)][static_cast<size_t>(w)];
+			}
+			bool const small = count[static_cast<size_t>(v)] < minPartLines;
+			int singer = 0;
+			if (placed.empty()) singer = 0;
+			else if (cost[0] != cost[1]) singer = (cost[1] < cost[0]) ? 1 : 0;
+			else if (small && !duet) singer = 0;
+			else if (turn[0] != turn[1]) singer = (turn[0] > turn[1]) ? 1 : 0;
+			else singer = (singerLines[1] < singerLines[0]) ? 1 : 0;
+			singerOf[static_cast<size_t>(v)] = singer;
+			singerLines[singer] += count[static_cast<size_t>(v)];
+			placed.push_back(v);
+		}
+
+		// Then single lines: one that still clashes with its singer's previous line moves to the other singer if free.
+		std::vector<size_t> order(lines.size());
+		std::iota(order.begin(), order.end(), size_t{0});
+		std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return lines[a].begin < lines[b].begin; });
+		double busyUntil[2] = { -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity() };
+		for (size_t i: order) {
+			SingerLine const& line = lines[i];
+			if (line.voice < 0) continue;  // Everyone sings it
+			int singer = singerOf[static_cast<size_t>(line.voice)];
+			auto const isFree = [&](int s) { return busyUntil[s] + margin <= line.begin; };
+			if (!isFree(singer) && isFree(1 - singer)) singer = 1 - singer;
+			targets[i] = (singer == 0) ? SingerTarget::P1 : SingerTarget::P2;
+			busyUntil[singer] = std::max(busyUntil[singer], line.end);
+		}
+		return targets;
+	}
+
+	void buildDuetTrack(Song& song) {
+		bool skip;
+		Notes s1, s2, merged, finalDuet;
+		s1 = song.getVocalTrack(TrackName::VOCAL_LEAD).notes;
+		s2 = song.getVocalTrack(SongParserUtil::DUET_P2).notes;
+		std::merge(s1.begin(), s1.end(), s2.begin(), s2.end(), std::back_inserter(merged), Note::ltBegin);
+		VocalTracks const& tracks = song.vocalTracks;
+		std::string duetName = tracks.at(TrackName::VOCAL_LEAD).name + " & " + tracks.at(SongParserUtil::DUET_P2).name;
+		song.insertVocalTrack(SongParserUtil::DUET_BOTH, duetName);
+		VocalTrack& duetTrack = song.getVocalTrack(SongParserUtil::DUET_BOTH);
+		Notes& duetNotes = duetTrack.notes;
+		duetNotes.clear();
+
+		for (auto currentNote: merged) {
+			skip = false;
+			if (!finalDuet.empty()) {
+				if (currentNote.type == Note::Type::SLEEP) {
+					auto prevToLast = ++(finalDuet.rbegin());
+					if (finalDuet.size() >= 2 && prevToLast->type == Note::Type::SLEEP) {
+						SpdLogger::info(LogSystem::SONGPARSER, "SongParser ({}) -- Phrase formed by a single syllable is most likely our fault, We'll skip the break.", song.filename);
+						skip = true;
+					}
+				}
+				else {
+					if (Note::overlapping(finalDuet.back(),currentNote)) {
+						SpdLogger::info(LogSystem::SONGPARSER, "SongParser ({}) -- Will try to fix overlap (most likely between both singers) with a linebreak.", song.filename);
+						Note lineBreak = Note();
+						lineBreak.type = Note::Type::SLEEP;
+						double beatDur = getBPM(song, finalDuet.back().begin).step;
+						double newEnd = (currentNote.begin - 2*beatDur);
+						lineBreak.begin = lineBreak.end = newEnd;
+						if (finalDuet.back().type != Note::Type::SLEEP) {
+							finalDuet.back().end = newEnd;
+							if (currentNote.type == Note::Type::SLEEP) { skip = true; }
+							if (!skip) { finalDuet.push_back(lineBreak); }
+						}
+					}
+				}
+			}
+			if (!skip) { finalDuet.push_back(currentNote); }
+		}
+		auto finalNote = std::unique(finalDuet.begin(), finalDuet.end(), Note::equal);
+		finalDuet.erase(finalNote, finalDuet.end());
+		duetNotes.swap(finalDuet);
+		duetTrack.noteMin = std::min(song.getVocalTrack(TrackName::VOCAL_LEAD).noteMin, song.getVocalTrack(SongParserUtil::DUET_P2).noteMin);
+		duetTrack.noteMax = std::max(song.getVocalTrack(TrackName::VOCAL_LEAD).noteMax, song.getVocalTrack(SongParserUtil::DUET_P2).noteMax);
 	}
 
 	void finalize(Song& song, unsigned tsPerBeat, unsigned tsEnd, double gap) {
