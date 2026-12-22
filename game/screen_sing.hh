@@ -66,6 +66,7 @@ class ScreenSing: public Screen {
 	void instrumentLayout(double time);
 	void createPauseMenu();
 	void drawMenu();
+	void setKey(int semitones); ///< Change the key of the song, in semitones from the original
 	void prepareVoicesMenu(unsigned moveSelectionTo = 0);
 	SingSessionSetup::Mode duetMode() const; ///< The choice of the "Duet mode / Normal mode" selector
 	bool devCanParticipate(input::DevType const& devType) const;
@@ -101,6 +102,7 @@ class ScreenSing: public Screen {
 	unsigned m_selectedVocal;
 	bool m_displayAutoPlay = false;
 	bool keyPressed = false;
+	int m_key = 0; ///< Key change of the song in semitones
 	bool m_exitFadingOut = false; ///< Music is fading out before leaving the score window
 #ifdef USE_QRCODE
 	PlaylistQr m_playlistQr;
