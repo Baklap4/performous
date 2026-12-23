@@ -8,7 +8,6 @@
 
 #include <fmt/format.h>
 
-#include <iostream>
 #include <sstream>
 #include <regex>
 #include <fstream>
@@ -96,7 +95,7 @@ void AssSongParser::assParseMetadata(Song& song) {
     // Read metadata file.
     nlohmann::json jsonData;
     std::ifstream file(metadataPath);
-    if (!file.is_open()) throw std::runtime_error("Can't open file.");
+    if (!file.is_open()) throw std::runtime_error("Can't open metadata file: " + metadataPath.string());
     file >> jsonData;
     file.close();
 
@@ -141,7 +140,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -189,7 +188,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -233,7 +232,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -277,7 +276,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -321,7 +320,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
                 nlohmann::json tagData;
                 std::ifstream tagFile(tagFilePath);
-                if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+                if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
                 tagFile >> tagData;
                 tagFile.close();
 
@@ -351,7 +350,7 @@ void AssSongParser::assParseMetadata(Song& song) {
         }
     if (artist.empty()) {
         artist = "N/A";
-        std::clog << "songparse/notice: Artist not found for " << song.title << " Ass: " << song.filename << std::endl;
+        SpdLogger::notice(LogSystem::SONGPARSER, "ASS Parser ({}) -- Artist not found for title={}, metadata={}.", song.filename, title, metadataPath);
     }
 
     std::string language;
@@ -371,7 +370,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -405,7 +404,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -443,7 +442,7 @@ void AssSongParser::assParseMetadata(Song& song) {
 
             nlohmann::json tagData;
             std::ifstream tagFile(tagFilePath);
-            if (!tagFile.is_open()) throw std::runtime_error("Can't open file.");
+            if (!tagFile.is_open()) throw std::runtime_error("Can't open tag file: " + tagFilePath.string());
             tagFile >> tagData;
             tagFile.close();
 
@@ -500,7 +499,7 @@ void AssSongParser::assParseMetadata(Song& song) {
     if (song.music[TrackName::BGMUSIC].empty() || !fs::exists(song.music[TrackName::BGMUSIC]))
     {
         song.loadStatus = Song::LoadStatus::PARSERERROR;
-        std::clog << "songparser/error: Required MP3 '" << song.music[TrackName::BGMUSIC].string() << "' file isn't available." << std::endl;
+        SpdLogger::error(LogSystem::SONGPARSER, "ASS Parser ({}) -- Required song file is not available at path={}", song.filename, song.music[TrackName::BGMUSIC]);
     }
 
 
@@ -579,7 +578,7 @@ void AssSongParser::assParse(Song& song) {
 
                     // If it doesn't fit in either, log the issue
                     else if (!addedToLead && !addedToBacking) {
-                        std::cerr << "Warning: Style " << style << " overlaps both tracks. Skipping." << std::endl;
+                        SpdLogger::warn(LogSystem::SONGPARSER, "ASS Parser ({}) -- Style {} at {} overlaps both tracks, skipping.", song.filename, style, startTimeStr);
                         continue;
                     }
                 }

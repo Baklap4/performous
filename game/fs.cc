@@ -499,7 +499,7 @@ Paths PathCache::getPathsConfig(std::string const& confOption) {
 
 fs::path findFileWithGuidSubstring(const fs::path& directory, std::string_view guidPrefix) {
 	if (!fs::is_directory(directory)) {
-		std::cerr << "Error: Directory does not exist or is not valid.\n";
+		SpdLogger::error(LogSystem::FILESYSTEM, "Directory={} does not exist or is not valid.", directory);
 		return {};
 	}
 

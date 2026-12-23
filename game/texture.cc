@@ -71,7 +71,7 @@ void load(Bitmap& bitmap, fs::path const& name) {
 		}
 	}
 	catch (std::exception& e) {
-		SpdLogger::error(LogSystem::IMAGE, "Error loading texture, exception={}", e.what());
+		SpdLogger::error(LogSystem::IMAGE, "Error loading texture, path={}, exception={}", name, e.what());
 	}
 }
 
@@ -79,7 +79,7 @@ void loadCover(Bitmap& bitmap, fs::path const& name) {
 	load(bitmap, name);
 	if (!isAudioFile(name)) return;
 	try { cropToCover(bitmap); }
-	catch (std::exception& e) { SpdLogger::error(LogSystem::IMAGE, "Error cropping cover, exception={}", e.what()); }
+	catch (std::exception& e) { SpdLogger::error(LogSystem::IMAGE, "Error cropping cover, path={}, exception={}", name, e.what()); }
 }
 
 /// The one loader, created and destroyed by TextureLoader. Only used in this file.

@@ -125,7 +125,7 @@ void RequestHandler::setupRoutes() {
 		try {
 			fileToSend = findWebFile(fileName);
 		} catch (std::exception const& e) {  // findWebFile("") (e.g. GET /js/) throws std::logic_error
-			SpdLogger::error(LogSystem::WEBSERVER, "HandleFile() File Not Found. Client {}. {}", clientIp, e.what());
+			SpdLogger::error(LogSystem::WEBSERVER, "HandleFile() File Not Found. Client {}, path={}. {}", clientIp, path, e.what());
 			res.status = 404;
 			res.set_content(std::string("INTERNAL ERROR, MISSING FILE: ") + e.what(), "text/plain");
 			return;
@@ -351,7 +351,7 @@ nlohmann::json RequestHandler::extractJson(const httplib::Request& req) {
 	if (req.body.empty()) return nlohmann::json();
 	nlohmann::json jsonBody = nlohmann::json::parse(req.body, nullptr, false);
 	if (jsonBody.is_discarded()) {
-		SpdLogger::error(LogSystem::WEBSERVER, "JSON parse ERROR on request body.");
+		SpdLogger::error(LogSystem::WEBSERVER, "JSON parse ERROR on request body. Client {}, path={}, {} bytes.", req.remote_addr, req.path, req.body.size());
 		return nlohmann::json();
 	}
 	return jsonBody;
@@ -390,7 +390,7 @@ nlohmann::json RequestHandler::songsToJson() const {
 			myfile.flush();
 		}
 		if (myfile.fail()) {
-			std::clog << "webserver/error: Error writing to file at iteration " << i << std::endl;
+			SpdLogger::error(LogSystem::WEBSERVER, "Error writing to database.sql at song={}", m_songs[i]->filename);
 			break;
 		}
 	}
