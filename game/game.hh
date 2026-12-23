@@ -1,6 +1,10 @@
 #pragma once
 
+#include <map>
 #include <memory>
+#ifdef USE_WEBSERVER
+#include <mutex>
+#endif
 #include <string>
 
 #include "animvalue.hh"
@@ -10,6 +14,7 @@
 #include "playlist.hh"
 #include "fbo.hh"
 #include "audio.hh"
+#include "chrono.hh"
 #include "screen.hh"
 #include "i18n.hh"
 
@@ -46,6 +51,9 @@ class Game {
 	void fatalError(std::string const& message);
 	/// Set a message to flash in current screen
 	void flashMessage(std::string const& message, float fadeIn=0.5f, float hold=1.5f, float fadeOut=1.0f);
+	/// Log an error and show it as a flash message. An error that keeps coming, e.g. on every frame, is logged only once,
+	/// and its message comes back each time it has faded out.
+	void reportError(std::string const& error);
 	/// Create a new dialog message
 	void dialog(std::string const& text);
 	/// Close dialog and return true if it was opened in the first place
@@ -66,8 +74,21 @@ class Game {
 	///global playlist access
 	PlayList& getCurrentPlayList() { return currentPlaylist; }
 #ifdef USE_WEBSERVER
-	void notificationFromWebserver(std::string message) { m_webserverMessage = message; }
-	std::string subscribeWebserverMessages() { return m_webserverMessage; }
+	/// What the webserver last reported
+	struct WebserverMessage {
+		std::string text;  ///< The address to open (a URL) once it runs, until then what it is doing
+		bool reachable = false;  ///< text is an address that other devices on the network can open
+	};
+	/// Called from the webserver's thread
+	void notificationFromWebserver(std::string const& text, bool reachable = false) {
+		std::lock_guard<std::mutex> lock(m_webserverMutex);
+		m_webserverMessage.text = text;
+		m_webserverMessage.reachable = reachable;
+	}
+	WebserverMessage subscribeWebserverMessages() {
+		std::lock_guard<std::mutex> lock(m_webserverMutex);
+		return m_webserverMessage;
+	}
 #endif
 
 	Window& getWindow() { return m_window; }
@@ -94,6 +115,7 @@ private:
 	std::string m_message;
 	AnimValue m_messagePopup;
 	SvgTxtTheme m_textMessage;
+	std::map<std::string, Time> m_recentErrors;  ///< When each error of the last second was last reported
 	float m_loadingProgress;
 	Texture m_logo;
 	AnimValue m_logoAnim;
@@ -101,6 +123,7 @@ private:
 	// Dialog members
 	std::unique_ptr<Dialog> m_dialog;
 #ifdef USE_WEBSERVER
-	std::string m_webserverMessage = "Trying to connect to webserver";
+	std::mutex m_webserverMutex;  ///< Protects m_webserverMessage
+	WebserverMessage m_webserverMessage{"Trying to connect to webserver", false};
 #endif
 };

@@ -7,6 +7,7 @@
 #include <cairo.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -157,8 +158,8 @@ template <GLenum Type> void OpenGLTexture<Type>::draw(Window& window, Dimensions
 
 	// The texture wraps over at the edges (repeat)
 	const bool repeating = tex.outOfBounds();
-	glTexParameterf(type(), GL_TEXTURE_WRAP_S, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-	glTexParameterf(type(), GL_TEXTURE_WRAP_T, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+	glTexParameteri(type(), GL_TEXTURE_WRAP_S, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+	glTexParameteri(type(), GL_TEXTURE_WRAP_T, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
 	glerror.check("repeat mode");
 
 	va.texCoord(tex.x1, tex.y1).vertex(dim.x1(), dim.y1());
@@ -178,8 +179,8 @@ template <GLenum Type> void OpenGLTexture<Type>::draw(Window& window, Dimensions
 
 	// The texture wraps over at the edges (repeat)
 	const bool repeating = tex.outOfBounds();
-	glTexParameterf(type(), GL_TEXTURE_WRAP_S, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-	glTexParameterf(type(), GL_TEXTURE_WRAP_T, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+	glTexParameteri(type(), GL_TEXTURE_WRAP_S, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+	glTexParameteri(type(), GL_TEXTURE_WRAP_T, repeating ? GL_REPEAT : GL_CLAMP_TO_EDGE);
 	glerror.check("repeat mode");
 
 	auto const v0 = matrix * glmath::vec3(dim.x1(), dim.y1(), 1);
@@ -207,6 +208,15 @@ template <GLenum Type> void OpenGLTexture<Type>::drawCropped(Window& window, Dim
 
 void updateTextures();
 
+/// A RAII wrapper for texture loading worker thread. There must be exactly one (global) instance whenever any Textures exist.
+/// It must outlive every Texture created from a file: a Texture destroyed after it would dereference a null loader.
+class TextureLoader {
+public:
+	using Ticket = std::uint64_t;  ///< Identifies one load request; never reused, 0 means none
+	TextureLoader();
+	~TextureLoader();
+};
+
 /**
 * @short High level texture/image wrapper on top of OpenGLTexture
 **/
@@ -218,31 +228,24 @@ public:
 	/// texture coordinates
 	TexCoords tex;
 	Texture() = default;
+	/// What a texture is for. A cover that is a picture inside an audio file is cropped to a square (see cropToCover).
+	enum class Use { NORMAL, COVER };
 	/// creates texture from file
-	Texture(fs::path const& filename);
+	Texture(fs::path const& filename, Use use = Use::NORMAL);
 	~Texture();
 	bool empty() const { return m_width * m_height == 0.f; } ///< Test if the loading has failed
 	/// draws texture
-	void draw(Window&) const;
+	void draw(Window&, float = 1.0f) const;
 	void draw(Window&, glmath::mat3 const&) const;
 	using OpenGLTexture<GL_TEXTURE_2D>::draw;
 	/// loads texture into buffer
 	void load(Bitmap const& bitmap, bool isText = false);
-	Shader& shader(Window& window) { return m_texture.shader(window); }
 	float width() const { return m_width; }
 	float height() const { return m_height; }
 private:
 	float m_width = 0.f;
 	float m_height = 0.f;
 	bool m_premultiplied = true;
-	OpenGLTexture<GL_TEXTURE_2D> m_texture;
-};
-
-/// A RAII wrapper for texture loading worker thread. There must be exactly one (global) instance whenever any Textures exist.
-class TextureLoader {
-public:
-	TextureLoader();
-	~TextureLoader();
-	class Impl;
+	TextureLoader::Ticket m_loadTicket = 0;  ///< The TextureLoader job loading this texture's file (0 if none)
 };
 

@@ -2,12 +2,14 @@
 
 #include "configuration.hh"
 #include "ffmpeg.hh"
+#include "keychanger.hh"
 #include "notes.hh"
 #include "libda/portaudio.hpp"
 #include "aubio/aubio.h"
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -73,6 +75,9 @@ struct Device {
 extern int getBackend();
 class ConfigItem;
 
+/** Values of the audio/pass-through option; must match the order of its enum in schema.xml **/
+enum class PassThroughMode : unsigned short { Off = 0, On = 1, SingingOnly = 2 };
+
 /** @short High level audio playback API **/
 class Audio {
 	friend int getBackend();
@@ -111,6 +116,8 @@ class Audio {
 	void stopMusic(Game&);
 	/** Fades music out **/
 	void fadeout(Game&, double time = 1.0);
+	/** Fades out the currently playing music in place, keeping its position readable until it ends **/
+	void fadeoutCurrent(double time = 1.0);
 	/** Get the length of the currently playing song, in seconds. **/
 	double getLength() const;
 	/**
@@ -128,6 +135,8 @@ class Audio {
 	void togglePause() { pause(!isPaused()); }
 	void pause(bool state = true);
 	bool isPaused() const;
+	/** Tell whether a song is being sung or practiced, for the audio/pass-through "Singing Only" setting **/
+	void setSinging(bool singing);
 	/** Toggle synth playback **/
 	void toggleSynth(Notes const&);
 	/** Toggle center channel suppressor **/
@@ -136,6 +145,8 @@ class Audio {
 	void streamFade(std::string track, double volume);
 	/** Do a pitch shift - used for guitar whammy bar */
 	void streamBend(std::string track, double pitchFactor);
+	/** Change the key of the current song, in semitones from the original (up to KeyChanger::MAX_KEY either way) */
+	void setKey(int semitones);
 	/** Get sample rate */
 	static float getSR() { return 48000.0f; }
 	static unsigned aubio_hop_size;
@@ -148,6 +159,7 @@ class Music {
 		AudioBuffer audioBuffer;
 		double fadeLevel = 1.0;
 		double pitchFactor = 0.0;
+		std::vector<float> delayed; ///< Read already but not heard yet, see KeyChanger
 		template <typename... Args> Track(Args&&... args): audioBuffer(std::forward<Args>(args)...) {}
 	};
 	friend class ScreenSongs;
@@ -156,6 +168,8 @@ class Music {
 	double srate; ///< Sample rate
 	std::int64_t m_pos = 0; ///< Current sample position
 	bool m_preview;
+	Audio::Files m_files;  ///< To say whose preview beats were found
+	bool m_previewBeatsFound = false;
 	class AudioClock m_clock;
 	Seconds durationOf(std::int64_t samples) const { return 1.0s * samples / srate / 2.0; }
 	float* sampleStartPtr = nullptr;
@@ -174,9 +188,14 @@ class Music {
 	double duration() const;
 	/// Prepare (seek) all tracks to current position, return true when done (nonblocking)
 	bool prepare();
-	void trackFade(std::string const& name, double fadeLevel);
+	void trackFade(std::string const& name, double level);
 	void trackPitchBend(std::string const& name, double pitchFactor);
+	void setKey(int semitones) { m_keyChanger.setKey(semitones); }
+	int key() const { return m_keyChanger.key(); }
 
   private:
+	KeyChanger m_keyChanger;
+	std::int64_t m_nextPos = std::numeric_limits<std::int64_t>::min(); ///< Where m_pos will be unless the song jumps
+	std::int64_t m_drained = 0; ///< Samples played since the tracks ended
 	Game& m_game;
 };

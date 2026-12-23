@@ -12,6 +12,10 @@
 #include "theme.hh"
 #include "instrumentgraph.hh"
 #include "instruments.hh"
+#include "singsessionsetup.hh"
+#ifdef USE_QRCODE
+#include "playlistqr.hh"
+#endif
 
 #include <deque>
 
@@ -62,7 +66,9 @@ class ScreenSing: public Screen {
 	void instrumentLayout(double time);
 	void createPauseMenu();
 	void drawMenu();
+	void setKey(int semitones); ///< Change the key of the song, in semitones from the original
 	void prepareVoicesMenu(unsigned moveSelectionTo = 0);
+	SingSessionSetup::Mode duetMode() const; ///< The choice of the "Duet mode / Normal mode" selector
 	bool devCanParticipate(input::DevType const& devType) const;
 	size_t players() const; // Always have at least one player to display lyrics and prevent crashes.
 
@@ -73,6 +79,7 @@ class ScreenSing: public Screen {
 	std::unique_ptr<ScoreWindow> m_score_window;
 	std::unique_ptr<ProgressBar> m_progress;
 	std::unique_ptr<Texture> m_background;
+	bool m_attachedBackground = false;  ///< m_background is the picture inside the song's audio file
 	std::unique_ptr<Video> m_video;
 	std::unique_ptr<Webcam> m_cam;
 	std::unique_ptr<Texture> m_pause_icon;
@@ -95,5 +102,10 @@ class ScreenSing: public Screen {
 	unsigned m_selectedVocal;
 	bool m_displayAutoPlay = false;
 	bool keyPressed = false;
+	int m_key = 0; ///< Key change of the song in semitones
+	bool m_exitFadingOut = false; ///< Music is fading out before leaving the score window
+#ifdef USE_QRCODE
+	PlaylistQr m_playlistQr;
+#endif
 };
 

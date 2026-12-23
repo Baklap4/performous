@@ -1,15 +1,19 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.24)
 project(Performous CXX C)
 
 set(CMAKE_VERBOSE_MAKEFILE TRUE CACHE BOOL "Produce verbose makefile" FORCE)
 
 include(GNUInstallDirs)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
+
+if(APPLE)
+	include(DarwinVersionedPortPrefixes)
+endif()
 
 if(NOT PERFORMOUS_VERSION)
     message("No project version specified. Determining latest tag..")
@@ -34,14 +38,34 @@ if(REAL_SOURCE_DIR STREQUAL REAL_BUILD_DIR)
 endif(REAL_SOURCE_DIR STREQUAL REAL_BUILD_DIR)
 
 # Add a sensible build type default and warning because empty means no optimization and no debug info.
-if(NOT DEFINED CMAKE_BUILD_TYPE)
-	message("WARNING: CMAKE_BUILD_TYPE is not defined!\n         Defaulting to CMAKE_BUILD_TYPE=RelWithDebInfo. Use ccmake or the command-line to set a proper value.")
+# project() has already defined CMAKE_BUILD_TYPE (empty unless given), so test its value. Multi-config
+# generators (Visual Studio, Xcode, Ninja Multi-Config) pick the configuration at build time instead.
+get_property(PERFORMOUS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT CMAKE_BUILD_TYPE AND NOT PERFORMOUS_MULTI_CONFIG)
+	message(WARNING "CMAKE_BUILD_TYPE is not set. Defaulting to CMAKE_BUILD_TYPE=RelWithDebInfo. Use ccmake or the command-line to set a proper value.")
 	set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Choose the type of build, options are: Debug Release RelWithDebInfo MinSizeRel." FORCE)
-endif(NOT DEFINED CMAKE_BUILD_TYPE)
+endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
 	add_definitions("-DNDEBUG")
 endif()
+
+if(MSVC)
+	set(PERFORMOUS_WERROR_FLAG /WX)
+else()
+	set(PERFORMOUS_WERROR_FLAG -Werror)
+endif()
+# In C++20, GCC warns falsely inside the memory buffer of fmt 8 and 9, where it inlines its growth
+# into memmove. Those two warnings stay warnings there; with a newer fmt they fail the build.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	set(PERFORMOUS_FMT_FALSE_WARNINGS -Wno-error=stringop-overflow -Wno-error=array-bounds)
+endif()
+if(DEFINED CMAKE_COMPILE_WARNING_AS_ERROR)
+	set(_default_werror ${CMAKE_COMPILE_WARNING_AS_ERROR})
+else()
+	set(_default_werror ON)
+endif()
+option(PERFORMOUS_WERROR "Treat warnings as errors" ${_default_werror})
 
 if(WIN32)
 	if (MINGW)
@@ -71,8 +95,6 @@ elseif(APPLE)
 	set(CMAKE_INSTALL_MANDIR "${CMAKE_INSTALL_DATADIR}/man/man6")
 endif()
 
-set(CMAKE_CXX_FLAGS_RelWithDebInfo "${CMAKE_CXX_FLAGS_RelWithDebInfo} -O3")
-
 set(SHARE_INSTALL "${CMAKE_INSTALL_DATAROOTDIR}" CACHE INTERNAL "Data file install path. Must be a relative path (from CMAKE_INSTALL_PREFIX), with no trailing slash.")
 mark_as_advanced(SHARE_INSTALL)
 
@@ -91,7 +113,9 @@ add_subdirectory(data)
 
 add_subdirectory(game)
 
-target_compile_options(performous PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wextra> $<$<CXX_COMPILER_ID:gcc>:-fcx-limited-range> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wconversion>)
+target_compile_options(performous PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wextra> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wconversion>)
+# MSVC flags portable C functions such as getenv and sscanf as unsafe; the _s versions are not portable.
+target_compile_definitions(performous PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 
 
 add_subdirectory(docs)
@@ -144,6 +168,8 @@ set_property(CACHE BUILD_TESTS PROPERTY STRINGS AUTO ON OFF)
 
 
 if(BUILD_TESTS STREQUAL "AUTO" OR BUILD_TESTS STREQUAL "ON")
+	# Show what a failing test printed when running the test target (ninja test), as CI does
+	set(CMAKE_CTEST_ARGUMENTS --output-on-failure)
 	enable_testing()
 	add_subdirectory(testing)
 endif()
@@ -155,10 +181,9 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "Games")
 # RPM specific settings
 set(CPACK_RPM_PACKAGE_GROUP "Amusements/Games")
 
-set(CPACK_RPM_PACKAGE_REQUIRES "cairo-devel, librsvg2-devel, glibmm24-devel, libxml++-devel, boost-devel, SDL2-devel, libepoxy-devel, ffmpeg-devel, portaudio-devel, opencv-devel, portmidi-devel, libjpeg-turbo-devel, pango-devel, libpng-devel, glm-devel, openblas-devel, fftw-devel, cpprest-devel")
+set(CPACK_RPM_PACKAGE_REQUIRES "cairo-devel, librsvg2-devel, glibmm24-devel, libxml++-devel, boost-devel, SDL2-devel, libepoxy-devel, ffmpeg-devel, portaudio-devel, opencv-devel, portmidi-devel, libjpeg-turbo-devel, pango-devel, libpng-devel, glm-devel, openblas-devel, fftw-devel, cpp-httplib-devel, libwebp-devel")
 set(CPACK_RPM_PACKAGE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.md")
 
-set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION "${LC_MESSAGES_DIRS}")
 set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
 set(CPACK_RPM_PACKAGE_URL "https://github.com/performous/performous")
 
@@ -188,14 +213,9 @@ set(CPACK_NSIS_MUI_HEADERIMAGE "${CMAKE_CURRENT_SOURCE_DIR}/win32/nsis\\\\header
 set(CPACK_NSIS_MANIFEST_DPI_AWARE ON)
 set(CPACK_NSIS_BRANDING_TEXT "Performous installer ${PROJECT_VERSION} 2009-${YEAR}")
 
-# macOS specific settings
-set(CPACK_BUNDLE_NAME "Performous")
-set(CPACK_BUNDLE_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/osx-utils/resources/Info.plist")
-set(CPACK_BUNDLE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/osx-utils/resources/Performous.icns")
-
 if (APPLE)
 	set(CPACK_SOURCE_GENERATOR "")
-	set(CPACK_GENERATOR "Bundle")
+	set(CPACK_GENERATOR "")
 	set(CMAKE_XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}")
 	set(CMAKE_XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.performous.Performous")
 	set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO")

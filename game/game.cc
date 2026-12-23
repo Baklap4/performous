@@ -5,6 +5,7 @@
 #include "fs.hh"
 #include "graphic/glutil.hh"
 #include "graphic/color_trans.hh"
+#include "log.hh"
 #include "screen.hh"
 #include "util.hh"
 
@@ -17,6 +18,7 @@ Game::Game(Window& window):
   m_messagePopup(0.0, 1.0), m_textMessage(findFile("message_text.svg"), config["graphic/text_lod"].f()),
   m_loadingProgress(0.0f), m_logo(findFile("logo.svg")), m_logoAnim(0.0, 0.5)
 {
+	SpdLogger::notice(LogSystem::AUDIO, "Starting the audio subsystem (errors printed on console may be ignored).");
 	m_textMessage.dimensions.middle().center(-0.05f);
 }
 
@@ -47,7 +49,11 @@ void Game::prepareScreen() {
 }
 
 void Game::drawScreen() {
-	getCurrentScreen()->draw();
+	try {
+		getCurrentScreen()->draw();
+	} catch (std::runtime_error const& e) {
+		reportError(e.what());  // drawn below, with the other notifications
+	}
 	drawLogo();
 	drawNotifications();
 }
@@ -98,6 +104,18 @@ void Game::flashMessage(std::string const& message, float fadeIn, float hold, fl
 	m_timeToFadeOut = fadeOut;
 	m_messagePopup.setTarget(fadeIn + hold + fadeOut);
 	m_messagePopup.setValue(0.0);
+}
+
+void Game::reportError(std::string const& error) {
+	auto const now = Clock::now();
+	for (auto it = m_recentErrors.begin(); it != m_recentErrors.end();) {
+		if (now - it->second > 1s) it = m_recentErrors.erase(it);
+		else ++it;
+	}
+	bool const isNew = m_recentErrors.insert_or_assign(error, now).second;
+	if (isNew) SpdLogger::error(LogSystem::LOGGER, "Caught error, exception={}", error);
+	// Flashing a message restarts its fade-in, so doing that on every frame would keep it invisible
+	if (isNew || m_messagePopup.get() == 0.0) flashMessage("ERROR: " + error);
 }
 
 void Game::dialog(std::string const& text) {

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <locale>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 constexpr double TAU = 2.0 * 3.141592653589793238462643383279502884;  // https://tauday.com/tau-manifesto
@@ -15,6 +17,43 @@ template <typename T> T sconv(std::string const& s);
 /** Limit val to range [min, max] **/
 template <typename T> constexpr T clamp(T val, T min = 0, T max = 1) {
 	return (val < min) ? min : (val > max) ? max : val;
+}
+
+#include <algorithm>
+#include <cfenv>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <type_traits>
+
+template <typename T>
+constexpr std::remove_cv_t<T> defaultTolerance() noexcept {
+	using U = std::remove_cv_t<T>;
+	// 4 * epsilon: ~4.7683716e-7f for float, ~8.8817842e-16 for double
+	return U(4) * std::numeric_limits<U>::epsilon();
+}
+
+template <typename T>
+constexpr bool almostEqual(T lhs, T rhs, std::remove_cv_t<T> abs_tol = defaultTolerance<T>()) {
+	using U = std::remove_cv_t<T>;
+	static_assert(
+		std::is_floating_point_v<U>,
+		"Called almostEqual on a non floating-point type."
+	);
+
+	if (lhs == rhs) return true;
+	if (std::isnan(lhs) || std::isnan(rhs)) return false;
+	if (!std::isfinite(lhs) || !std::isfinite(rhs) || !(abs_tol >= U(0))) return false;
+
+	constexpr U rel_tol = defaultTolerance<U>();
+	const U largest = std::max(std::abs(lhs), std::abs(rhs));
+	const U max_diff = std::max(abs_tol, rel_tol * largest);
+
+	// Guard against (lhs - rhs) overflow when operands have opposite signs
+	if ((lhs < U(0)) != (rhs < U(0)) && largest > max_diff) return false;
+
+	return std::abs(lhs - rhs) <= max_diff;
 }
 
 template <typename Numeric> struct MinMax {
@@ -52,7 +91,11 @@ struct UnlockGuard {
 };
 
 std::uint32_t stou(std::string const & str, size_t * idx = nullptr, int base = 10);
-std::string format(std::chrono::seconds const& unixtime, std::string const& format, bool utc = false);
+/// Format a time with strftime-style codes, plus Performous's own "%~": how long ago it was in words
+/// ("just now", "3 days ago", "October"...), in local time, with no-break spaces so that it stays in one piece.
+std::string timeFormat(std::chrono::seconds const& unixtime, std::string const& format, bool utc = false);
+/// The parts of a time format either side of each "%~" code (so one more than the number of codes); a "%%" is left as it is
+std::vector<std::string> splitAtRelativeDateCode(std::string const& format);
 std::string replaceFirst(std::string const& s, std::string const& from, std::string const& toB);
 
 bool isText(std::string const& s, size_t bytesToCheck = 32);

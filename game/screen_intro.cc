@@ -13,6 +13,8 @@
 
 #include <SDL_timer.h>
 
+#include <algorithm>
+
 ScreenIntro::ScreenIntro(Game &game, std::string const& name, Audio& audio): Screen(game, name), m_audio(audio), m_first(true) {
 }
 
@@ -36,11 +38,23 @@ void ScreenIntro::enter() {
 
 void ScreenIntro::reloadGL() {
 	theme = std::make_unique<ThemeIntro>();
+#ifdef USE_WEBSERVER
+	m_noticeSmallText = std::make_unique<SvgTxtThemeSimple>(findFile("intro_webserver_notice.svg"), config["graphic/text_lod"].f());
+#endif
+#ifdef USE_QRCODE
+	m_noticeQr.reset();
+#endif
 }
 
 void ScreenIntro::exit() {
 	m_menu.clear();
 	theme.reset();
+#ifdef USE_WEBSERVER
+	m_noticeSmallText.reset();
+#endif
+#ifdef USE_QRCODE
+	m_noticeQr.reset();
+#endif
 }
 
 void ScreenIntro::manageEvent(input::NavEvent const& event) {
@@ -108,7 +122,7 @@ void ScreenIntro::draw_menu_options() {
 			theme->back_h.draw(window);
 			// Draw the text, dim if option not available
 			{
-				ColorTrans c(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
+				ColorTrans textColor(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
 				theme->option_selected.dimensions.left(x).center(start_y + static_cast<float>(ii)*0.065f);
 				theme->option_selected.draw(window, _(opt.getName()));
 			}
@@ -124,7 +138,7 @@ void ScreenIntro::draw_menu_options() {
 		} else {
 			std::string title = _(opt.getName());
 			SvgTxtTheme& txt = getTextObject(title);
-			ColorTrans c(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
+			ColorTrans textColor(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
 			txt.dimensions.left(x).center(start_y + static_cast<float>(ii)*0.065f);
 			txt.draw(window, title);
 			wcounter = std::max(wcounter, txt.w() + 2.0f * sel_margin); // Calculate the widest entry
@@ -204,19 +218,44 @@ void ScreenIntro::populateMenu() {
 }
 
 #ifdef USE_WEBSERVER
-
+/// The webserver notice blinks for MESSAGE_PERIOD: on for some seconds, then off for the same
 void ScreenIntro::draw_webserverNotice() {
-	auto& window = getGame().getWindow();
 	if(m_webserverNoticeTimeout.get() == 0) {
 		m_drawNotice = !m_drawNotice;
-		m_webserverNoticeTimeout.setValue(5);
+		m_webserverNoticeTimeout.setValue(ScreenIntro::MESSAGE_PERIOD);
 	}
-	std::stringstream m_webserverStatusString;
 	if((webserversetting == 1 || webserversetting == 2) && m_drawNotice) {
-		std::string message = getGame().subscribeWebserverMessages();
-		m_webserverStatusString << _("Webserver active!\n connect to this computer\nusing: ") << message;
-		theme->WebserverNotice.draw(window, m_webserverStatusString.str());
+		auto const message = getGame().subscribeWebserverMessages();
+		// A QR code only if the phone that scans it can connect
+		draw_notice(_("Webserver active!\nConnect to this computer"), message.text, message.reachable ? message.text : std::string());
 	}
+}
+
+void ScreenIntro::draw_notice(std::string const& text, std::string const& smallText, std::string const& qrText) {
+	auto& window = getGame().getWindow();
+	auto& notice = theme->WebserverNotice;
+	if (smallText.empty()) notice.draw(window, text);
+	else {
+		// A blank last line keeps the notice where the theme puts it; smallText goes there, in a smaller font and
+		// no wider than the text, so that it stays clear of the QR code
+		notice.draw(window, text + "\n ");
+		float const line = notice.h() / static_cast<float>(std::count(text.begin(), text.end(), '\n') + 2);
+		m_noticeSmallText->render(smallText);
+		auto& small = m_noticeSmallText->dimensions();
+		small.fixedHeight(0.7f * line);
+		if (small.w() > notice.w()) small.fixedWidth(notice.w());
+		small.middle(notice.dimensions.x1()).center(notice.dimensions.y1() + 0.5f * (notice.h() - line));
+		m_noticeSmallText->draw(window);
+	}
+#ifdef USE_QRCODE
+	// To the right of the text (the themes centre it on dimensions' x1, y1), level with it, but kept on screen
+	constexpr float size = 0.12f;
+	constexpr float gap = 0.015f;
+	float const x = std::min(notice.dimensions.x1() + 0.5f * notice.w() + gap + 0.5f * size, 0.49f - 0.5f * size);
+	m_noticeQr.draw(window, qrText, x, notice.dimensions.y1() + 0.5f * size, size);
+#else
+	(void)qrText;
+#endif
 }
 
 #else

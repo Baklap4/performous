@@ -1,4 +1,5 @@
 #include "controllers.hh"
+#include "util.hh"
 
 #include <cmath>  // For std::abs
 #include <memory>
@@ -10,18 +11,25 @@ namespace input {
 		Joysticks() {
 			for (int id = 0; id < SDL_NumJoysticks(); ++id) {
 				JoyPtr joy(SDL_JoystickOpen(id), SDL_JoystickClose);
-				std::ostringstream oss;
-				oss << "controller-joystick/info: Opened joystick " << id << ": " << getName(id) << " ("
-				  << SDL_JoystickNumButtons(joy.get()) << " buttons, "
-				  << SDL_JoystickNumAxes(joy.get()) << " axes, "
-				  << SDL_JoystickNumHats(joy.get()) << " hats, "
-				  << SDL_JoystickNumBalls(joy.get()) << " balls)";
-				std::clog << oss.str() << std::endl;  // Logging system barks if this is not one atomic write (thus the ostringstream).
+				SpdLogger::info(LogSystem::CONTROLLERS,
+					"Joystick {} opened: {} ({} buttons, {} axes, {} hats, {} balls.)",
+					id,
+					nameOf(joy.get()),
+					SDL_JoystickNumButtons(joy.get()),
+					SDL_JoystickNumAxes(joy.get()),
+					SDL_JoystickNumHats(joy.get()),
+					SDL_JoystickNumBalls(joy.get())
+				);
 				m_joysticks.push_back(joy);
 			}
 		}
-		std::string getName(int device) const override {
-			return SDL_JoystickNameForIndex(device);
+		/// Events carry the SDL instance id (not the device index, which differs after hotplug)
+		std::string getName(int instanceId) const override {
+			return nameOf(SDL_JoystickFromInstanceID(instanceId));
+		}
+		static std::string nameOf(SDL_Joystick* joy) {
+			char const* name = joy ? SDL_JoystickName(joy) : nullptr;
+			return name ? name : "Unknown joystick";  // SDL returns NULL for unknown devices; std::string(NULL) throws
 		}
 		bool process(Event& event, SDL_Event const& sdlEv) override {
 			if (sdlEv.type == SDL_JOYBUTTONDOWN || sdlEv.type == SDL_JOYBUTTONUP) {
@@ -31,7 +39,7 @@ namespace input {
 			else if (sdlEv.type == SDL_JOYAXISMOTION) {
 				event.hw = hwIsAxis.min + sdlEv.jaxis.axis;
 				event.value = (sdlEv.jaxis.value + 0.5) / 32767.5;  // Convert to -1.0 .. 1.0 range
-				if (std::abs(event.value) < 0.001) event.value = 0.0;  // Some dead zone around zero
+				if (almostEqual(event.value, 0.0, 0.001)) event.value = 0.0;  // Some dead zone around zero
 			}
 			else if (sdlEv.type == SDL_JOYHATMOTION) {
 				event.hw = hwIsHat.min + sdlEv.jhat.hat;
@@ -41,7 +49,7 @@ namespace input {
 			try {
 			event.source = SourceId(SourceType::JOYSTICK, static_cast<unsigned>(sdlEv.jbutton.which));  // All j* structures have .which at the same position as jbutton
 			} catch (std::exception const&) {
-				std::clog << "joystick/error: " + std::to_string(sdlEv.jbutton.which) + " is an invalid SDL_JoystickID." << std::endl;
+				SpdLogger::error(LogSystem::CONTROLLERS, "Invalid SDL_JoystickID: {}", std::to_string(sdlEv.jbutton.which));
 			}
 			return true;
 		}
@@ -89,7 +97,7 @@ void init() {
 		char ch;
 		std::string type;
 		if (!(iss >> sdl_id >> ch >> type) || ch != ':') {
-			std::clog << "controllers/error: \"" << *it << "\" invalid syntax, should be SDL_ID:CONTROLLER_TYPE" << std::endl;
+			SpdLogger::error(LogSystem::CONTROLLERS, "Invalid syntax in: {}, should be SDL_ID:CONTROLLER_TYPE", *it);
 			continue;
 		} else {
 			bool found = false;
@@ -100,7 +108,7 @@ void init() {
 					break;
 				}
 			}
-			if (!found) std::clog << "controllers/error: Controller type \"" << type << "\" unknown" << std::endl;
+			if (!found) SpdLogger::error(LogSystem::CONTROLLERS, "Unknown controller type: {}.", type);
 		}
 	}
 

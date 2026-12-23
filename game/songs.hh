@@ -3,6 +3,7 @@
 #include "animvalue.hh"
 #include "fs.hh"
 #include "screen.hh"
+#include "songcache.hh"
 #include "songorder.hh"
 #include "utils/cycle.hh"
 
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <nlohmann/json_fwd.hpp>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -24,7 +26,6 @@ class Database;
 /// songs class for songs screen
 class Songs {
   public:
-	using Cache = std::unordered_map<std::string, std::shared_ptr<Song>>;
 	Songs(const Songs&) = delete;
 	const Songs& operator=(const Songs&) = delete;
 	/// constructor
@@ -41,13 +42,9 @@ class Songs {
 	/// true if empty
 	bool empty() const { return m_filtered.empty(); }
 	/// advances to next song
-	void advance(int diff) {
-		std::ptrdiff_t size = static_cast<int>(m_filtered.size());
-		if (size == 0) return;  // Do nothing if no songs are available
-		std::ptrdiff_t _current = (math_cover.getTarget() + diff) % size;
-		if (_current < 0) _current += size;
-		math_cover.setTarget(_current, size);
-	}
+	void advance(int diff);
+	/// sets to a specified song index
+	void setToTarget(int target);
 	/// get current id
 	std::ptrdiff_t currentId() const { return math_cover.getTarget(); }
 	/// gets current position
@@ -62,6 +59,8 @@ class Songs {
 	Song& current();
 	/// @return current Song
 	Song const& current() const;
+	/// The song read from a file, also if the filter hides it; null if there is none
+	std::shared_ptr<Song> find(fs::path const& file) const;
 	/// filters songlist by regular expression
 	void setFilter(std::string const& regex);
 	/// Get the current song type filter number
@@ -79,20 +78,17 @@ class Songs {
 	/// Change sorting mode (diff is normally -1 or 1)
 	void sortChange(Game&, SortChange diff);
 	void sortSpecificChange(unsigned short sortOrder, bool descending = false);
-	/// parses file into Song &tmp
-	void parseFile(Song& tmp);
 	std::atomic<bool> doneLoading{ false };
 	std::atomic<bool> displayedAlert{ false };
 	size_t loadedSongs() const { std::shared_lock<std::shared_mutex> l(m_mutex); return m_songs.size(); }
 	void addSongOrder(SongOrderPtr);
 
   private:
-	Cache loadCache();
-	void CacheSonglist();
-
-	void dumpSongs_internal() const;
+	void dumpSongs_internal(nlohmann::json const& cacheEntries) const;
 	void reload_internal();
-	void reload_internal(fs::path const& p, Cache cache);
+	/// Scan one songs folder; appends the cache entry of each song found to cacheEntries, and of each file the parser
+	/// rejected to failureEntries
+	void reload_internal(fs::path const& p, SongCache::Contents const& cache, nlohmann::json& cacheEntries, nlohmann::json& failureEntries);
 	void randomize_internal();
 	void filter_internal();
 	void sort_internal(bool descending = false);

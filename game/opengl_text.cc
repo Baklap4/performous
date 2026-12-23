@@ -1,26 +1,31 @@
 #include "opengl_text.hh"
 
-#include "libxml++-impl.hh"
 
-#include <cstdint>
-#include <cmath>
-#include <iostream>
-#include <sstream>
 #include "fs.hh"
 #include "graphic/text_renderer.hh"
 #include "graphic/lyrics_color_trans.hh"
 #include "graphic/video_driver.hh"
 #include "fontconfig/fontconfig.h"
+#include "libxml++.hh"
+#include "log.hh"
+#include "util.hh"
+
 #include <pango/pangocairo.h>
+
+#include <cstdint>
+#include <cmath>
+#include <iostream>
+#include <locale>
+#include <sstream>
 
 void loadFonts() {
 	auto config = std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)>(FcInitLoadConfig(), &FcConfigDestroy);
 	for (fs::path const& font: listFiles("fonts")) {
 		FcBool err = FcConfigAppFontAddFile(config.get(), reinterpret_cast<const FcChar8*>(font.string().c_str()));
-		std::clog << "font/info: Loading font " << font << ": " << ((err == FcTrue)?"ok":"error") << std::endl;
+		SpdLogger::info(LogSystem::TEXT, fmt::runtime("Loading font={} : {})"), font, err == FcTrue ? "OK" : "Error");
 	}
 	if (!FcConfigBuildFonts(config.get()))
-		throw std::logic_error("Could not build font database.");
+		throw std::runtime_error("Could not build font database.");
 
 		// FcConfigSetCurrent increments the refcount of config, thus the local handle on config can be deleted safely.
 	FcConfigSetCurrent(config.get());
@@ -28,14 +33,16 @@ void loadFonts() {
 	// This would all be very useless if pango+cairo didn't use the fontconfig+freetype backend:
 
 	PangoCairoFontMap *map = PANGO_CAIRO_FONT_MAP(pango_cairo_font_map_get_default());
-	std::clog << "font/info: PangoCairo is using font map " << G_OBJECT_TYPE_NAME(map) << std::endl;
+	SpdLogger::info(LogSystem::TEXT, "PangoCairo using font map={}.", G_OBJECT_TYPE_NAME(map));
 	if (pango_cairo_font_map_get_font_type(map) != CAIRO_FONT_TYPE_FT) {
 		PangoCairoFontMap *ftMap = PANGO_CAIRO_FONT_MAP(pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT));
 		if (ftMap) {
-			std::clog << "font/info: Switching to font map " << G_OBJECT_TYPE_NAME(ftMap) << std::endl;
+			SpdLogger::info(LogSystem::TEXT, "Switching to font map={}.", G_OBJECT_TYPE_NAME(ftMap));
 			pango_cairo_font_map_set_default(ftMap);
-		} else
-			std::clog << "font/error: Can't switch to FreeType, fonts will be unavailable!" << std::endl;
+		}
+		else {
+			SpdLogger::error(LogSystem::TEXT, "Can't switch to FreeType; fonts will be unavailable!");
+		}
 	}
 }
 
@@ -78,12 +85,12 @@ namespace {
 		auto n = dom.get_document()->get_root_node()->find("/svg:svg/@width",nsmap);
 		if (n.empty()) throw std::runtime_error("Unable to find text theme info width in "+themeFile.string());
 		xmlpp::Attribute& width = dynamic_cast<xmlpp::Attribute&>(*n[0]);
-		_width = std::stof(width.get_value());
+		_width = sconv<float>(width.get_value());
 		// Parse height attribute
 		n = dom.get_document()->get_root_node()->find("/svg:svg/@height",nsmap);
 		if (n.empty()) throw std::runtime_error("Unable to find text theme info height in "+themeFile.string());
 		xmlpp::Attribute& height = dynamic_cast<xmlpp::Attribute&>(*n[0]);
-		_height = std::stof(height.get_value());
+		_height = sconv<float>(height.get_value());
 		// Parse text style attribute (CSS rules)
 		n = dom.get_document()->get_root_node()->find("/svg:svg//svg:text/@style",nsmap);
 		if (n.empty()) throw std::runtime_error("Unable to find text theme info style in "+themeFile.string());
@@ -92,6 +99,7 @@ namespace {
 		std::string token;
 		while (std::getline(iss, token, ';')) {
 			std::istringstream iss2(token);
+			iss2.imbue(std::locale::classic());  // SVG numbers always use '.' as decimal separator
 			std::getline(iss2, token, ':');
 			if (token == "font-size") {
 				// Parse as int because https://llvm.org/bugs/show_bug.cgi?id=17782
@@ -119,15 +127,38 @@ namespace {
 				else if (value == "end") _align = SvgTxtTheme::Align::RIGHT;
 			}
 		}
+		// Check for custom shadow color (data-drop-shadow or filter="url(#drop-shadow)")
+		n = dom.get_document()->get_root_node()->find("/svg:svg//svg:text/@filter", nsmap);
+		if (!n.empty()) {
+			xmlpp::Attribute& filter = dynamic_cast<xmlpp::Attribute&>(*n[0]);
+			if (filter.get_value() == "url(#drop-shadow)") {
+				// Find <feFlood> element to extract shadow color and opacity
+				auto filter_node = dom.get_document()->get_root_node()->find("/svg:svg//svg:defs/svg:filter[@id='drop-shadow']/svg:feFlood", nsmap);
+				if (!filter_node.empty()) {
+					xmlpp::Element& feFlood = dynamic_cast<xmlpp::Element&>(*filter_node[0]);
+					// Extract the flood color and opacity
+					std::string color_value = feFlood.get_attribute_value("flood-color");
+					float opacity = sconv<float>(feFlood.get_attribute_value("flood-opacity"));
+					// Assuming the color is in RGB format like "rgb(0,0,255)"
+					std::sscanf(color_value.c_str(), "rgb(%f,%f,%f)", &_theme.shadow_col.r, &_theme.shadow_col.g, &_theme.shadow_col.b);
+					_theme.shadow_col.a = opacity;  // Set the opacity
+				}
+			}
+		}
+		// Alternatively, check for a custom data attribute like `data-drop-shadow`
+		n = dom.get_document()->get_root_node()->find("/svg:svg//svg:text/@data-drop-shadow", nsmap);
+		if (!n.empty()) {
+			_theme.shadow_col = Color(0.f, 0.f, 0.f, 0.5f); // Custom shadow color (adjustable)
+		}
 		// Parse x and y attributes
 		n = dom.get_document()->get_root_node()->find("/svg:svg//svg:text/@x",nsmap);
 		if (n.empty()) throw std::runtime_error("Unable to find text theme info x in "+themeFile.string());
 		xmlpp::Attribute& x = dynamic_cast<xmlpp::Attribute&>(*n[0]);
-		_x = std::stof(x.get_value());
+		_x = sconv<float>(x.get_value());
 		n = dom.get_document()->get_root_node()->find("/svg:svg//svg:text/@y",nsmap);
 		if (n.empty()) throw std::runtime_error("Unable to find text theme info y in "+themeFile.string());
 		xmlpp::Attribute& y = dynamic_cast<xmlpp::Attribute&>(*n[0]);
-		_y = std::stof(y.get_value());
+		_y = sconv<float>(y.get_value());
 	}
 }
 
@@ -153,7 +184,7 @@ void SvgTxtThemeSimple::draw(Window& window) {
 
 SvgTxtTheme::SvgTxtTheme(fs::path const& themeFile, float factor): m_align(), m_factor(factor) {
 	parseTheme(themeFile, m_textstyle, m_width, m_height, m_x, m_y, m_align);
-	dimensions.stretch(0.0f, 0.0f).middle(-0.5f + m_x / m_width).center((m_y - 0.5f * m_height) / m_width);
+	dimensions.middle(-0.5f + m_x / m_width).center((m_y - 0.5f * m_height) / m_width);
 }
 
 void SvgTxtTheme::setHighlight(fs::path const& themeFile) {
@@ -172,19 +203,25 @@ void SvgTxtTheme::draw(Window& window, std::string _text) {
 }
 
 void SvgTxtTheme::draw(Window& window, std::vector<TZoomText>& _text, bool lyrics) {
-	std::string tmp;
+	m_opengl_text.clear();
 
-	for (auto& zt: _text) {
-		tmp += zt.string;
-	}
+	static TextRenderer renderer;
 
-	if (m_opengl_text.size() != _text.size() || m_cache_text != tmp) {
-		m_cache_text = tmp;
-		m_opengl_text.clear();
-		auto renderer = TextRenderer();
-		for (const auto& zt: _text) {
-			m_opengl_text.emplace_back(std::make_unique<OpenGLText>(renderer.render(zt.string, m_textstyle, m_factor)));
+	for (const auto& zt : _text) {
+		std::string key = zt.string;
+		if (zt.color) key += fmt::format("\x1F{},{},{},{}", zt.color->r, zt.color->g, zt.color->b, zt.color->a); // the same text in another color is another texture
+		auto it = m_text_cache.find(key);
+
+		if (it == m_text_cache.end()) {
+			// A colored piece is rendered with that color as its fill (not tinted, which would multiply by the theme's fill color)
+			TextStyle style = m_textstyle;
+			if (zt.color) style.fill_col = *zt.color;
+			auto text = std::make_unique<OpenGLText>(renderer.render(zt.string, style, m_factor));
+
+			it = m_text_cache.emplace(key, std::move(text)).first;
 		}
+
+		m_opengl_text.push_back(it->second.get());
 	}
 	float text_x = 0.0f;
 	float text_y = 0.0f;
@@ -201,8 +238,8 @@ void SvgTxtTheme::draw(Window& window, std::vector<TZoomText>& _text, bool lyric
 	if (m_align == Align::CENTER) position_x -= 0.5f * m_texture_width;
 	if (m_align == Align::RIGHT) position_x -= m_texture_width;
 
-	if ((position_x + m_texture_width > 0.48f)) {
-		m_texture_width = (0.48f - position_x) ;
+	if (position_x + m_texture_width > maxRight) {
+		m_texture_width = maxRight - position_x;
 	}
 	m_texture_height = m_texture_width / texture_ar; // Keep aspect ratio.
 	for (size_t i = 0; i < _text.size(); i++) {
@@ -232,9 +269,6 @@ Size SvgTxtTheme::measure(std::string const& text) {
 
 	for (auto&& t : m_opengl_text)
 		width += t->getWidth();
-
-	//std::cout << "svg width: " << width << std::endl;
-
 	return TextRenderer().measure(text, m_textstyle, m_factor) / width;
 }
 

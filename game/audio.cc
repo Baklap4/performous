@@ -3,6 +3,8 @@
 #include "chrono.hh"
 #include "configuration.hh"
 #include "libda/portaudio.hpp"
+#include "log.hh"
+#include "previewbeats.hh"
 #include "screen_songs.hh"
 #include "game.hh"
 #include "analyzer.hh"
@@ -70,17 +72,6 @@ namespace {
 		return ret;
 	}
 
-	/**
-	 * Pitch shifter.
-	 * @param begin start of the buffer
-	 * @param end end of the buffer
-	 * @param factor shift factor from 0 (no shift) to 1 (maximum)
-	 */
-	template <typename It> void PitchShift(It begin, It end, double factor) {
-		//FIXME: Dummy volume bender
-		for (It i = begin; i != end; ++i)
-			*i *= factor * factor; // Decrease music volume
-	}
 }
 
 void AudioClock::timeSync(Seconds audioPos, Seconds length) {
@@ -128,9 +119,14 @@ Seconds AudioClock::pos() const {
 }
 
 Music::Music(Game& game, Audio::Files const& files, unsigned int sr, bool preview)
-: srate(sr), m_preview(preview), m_game(game) {
+: srate(sr), m_preview(preview), m_files(files), m_game(game) {
 	for (auto const& tf /* trackname-filename pair */: files) {
 		if (tf.second.empty()) continue; // Skip tracks with no filenames; FIXME: Why do we even have those here, shouldn't they be eliminated earlier?
+		// Without a separate vocals track the instrumental replaces the full mix, so a preview plays only the latter
+		if (preview && tf.first == TrackName::INSTRUMENTAL) {
+			auto const has = [&files](std::string const& name) { auto const it = files.find(name); return it != files.end() && !it->second.empty(); };
+			if (has(TrackName::BGMUSIC) && !has(TrackName::VOCAL_LEAD)) continue;
+		}
 		tracks.emplace(tf.first, std::make_unique<Track>(tf.second, sr));
 	}
 	suppressCenterChannel = config["audio/suppress_center_channel"].b();
@@ -158,26 +154,53 @@ bool Music::operator()(float* begin, float* end) {
 	std::int64_t samples = end - begin;
 	m_clock.timeSync(durationOf(m_pos), durationOf(samples)); // Keep the clock synced
 	bool eof = true;
-	Buffer mixbuf(static_cast<size_t>(samples));
-	for (auto& kv: tracks) {
-		Track& t = *kv.second;
-// #if 0 // FIXME: Include this code bit once there is a sane pitch shifting algorithm
-// //            if (it->first == "guitar") std::cout << t.pitchFactor << std::endl;
-//             if (t.pitchFactor != 0) { // Pitch shift
-//                 Buffer tempbuf(end - begin);
-//                 // Get audio to temp buffer
-//                 if (t.mpeg.audioQueue(tempbuf.data(), tempbuf.data() + tempbuf.size(), m_pos, t.fadeLevel)) eof = false;
-//                 // Do the magic
-//                 PitchShift(tempbuf.begin(), tempbuf.end(), t.pitchFactor);
-//                 // Mix with other tracks
-//                 Buffer::iterator m = mixbuf.begin();
-//                 Buffer::iterator b = tempbuf.begin();
-//                 while (b != tempbuf.end())
-//                     *m++ += (*b++);
-//             // Otherwise just get the audio and mix it straight away
-//             } else
-// #endif
-		if (t.audioBuffer.read(mixbuf.data(), static_cast<std::int64_t>(mixbuf.size()), m_pos, static_cast<float>(t.fadeLevel))) eof = false;
+	auto const count = static_cast<size_t>(samples);
+	Buffer mixbuf(count);
+	if (m_preview) {
+		// If we have a full mix plus separate stems, don't mix them together.
+		// The full mix already contains the instrumental + vocals and causes
+		// phase cancellation / hollow audio when combined with the stems.
+		bool const stems = tracks.find(TrackName::INSTRUMENTAL) != tracks.end() && tracks.find(TrackName::VOCAL_LEAD) != tracks.end();
+		for (auto& kv: tracks) {
+			if (stems && kv.first == TrackName::BGMUSIC) continue;
+			Track& t = *kv.second;
+			if (t.audioBuffer.read(mixbuf.data(), samples, m_pos, static_cast<float>(t.fadeLevel))) eof = false;
+		}
+	} else {
+		// Changing the key needs the music early. Each track is delayed again on its own, so that fades are heard at once.
+		constexpr size_t early = 2 * KeyChanger::LATENCY;
+		constexpr auto earlySamples = static_cast<std::int64_t>(early);
+		if (m_pos != m_nextPos) {  // Just started, or jumped to another position
+			m_keyChanger.reset();
+			Buffer mix(early);
+			for (auto& kv: tracks) {
+				Track& t = *kv.second;
+				t.delayed.assign(early, 0.0f);
+				t.audioBuffer.read(t.delayed.data(), earlySamples, m_pos);
+				for (size_t i = 0; i < early; ++i) mix[i] += t.delayed[i] * static_cast<float>(t.fadeLevel);
+			}
+			m_keyChanger.feed(mix.data(), KeyChanger::LATENCY);
+			m_drained = 0;
+		}
+		Buffer ahead(count), now(count);
+		for (auto& kv: tracks) {
+			Track& t = *kv.second;
+			t.delayed.resize(early + count, 0.0f);
+			if (t.audioBuffer.read(t.delayed.data() + early, samples, m_pos + earlySamples)) eof = false;
+			auto const fade = static_cast<float>(t.fadeLevel);
+			for (size_t i = 0; i < count; ++i) {
+				now[i] += t.delayed[i] * fade;
+				ahead[i] += t.delayed[early + i] * fade;
+			}
+			t.delayed.erase(t.delayed.begin(), t.delayed.begin() + samples);
+		}
+		m_keyChanger.process(ahead.data(), now.data(), mixbuf.data(), count / 2);
+		// The tracks end early too: play what is left of them
+		if (eof) {
+			m_drained += samples;
+			eof = m_drained >= earlySamples;
+		} else m_drained = 0;
+		m_nextPos = m_pos + samples;
 	}
 	m_pos += samples;
 	const float volume = static_cast<float>(m_preview ? config["audio/preview_volume"].ui() : config["audio/music_volume"].ui()) / 100.0f;
@@ -212,41 +235,18 @@ bool Music::prepare() {
 	for (auto& kv: tracks) {
 		auto& audioBuffer = kv.second->audioBuffer;
 		if (audioBuffer.prepare(m_pos)) {
-			if (kv.first == "background" && m_preview && m_pos > 0) {
-				auto previewSamples = audioBuffer.makePreviewBuffer();
-				fvec_t* previewBeats = ScreenSongs::previewBeatsBuffer.get();
-				intptr_t readptr = 0;
-				fvec_t* tempoSamplePtr = new_fvec(Audio::aubio_hop_size);
-				std::lock_guard<std::recursive_mutex> l(Audio::aubio_mutex);
-				ScreenSongs* sSongs = dynamic_cast<ScreenSongs*>(m_game.getScreen("Songs"));
-				if (!sSongs->getSongs().currentPtr()) return false;
-				double pstart = sSongs->getSongs().currentPtr()->getPreviewStart();
-				pstart = (std::isnan(pstart) ? 0.0 : pstart);
-				double first_period = 0.0, first_beat = 0.0;
-				std::vector<double> extra_beats;
-				Song::Beats& beats = sSongs->getSongs().currentPtr()->beats;
-				if (!sSongs->getSongs().currentPtr()->hasControllers()) {
-				while ((readptr + Audio::aubio_hop_size) <= previewSamples->length) {
-					tempoSamplePtr->data = &previewSamples->data[readptr];
-					aubio_tempo_do(Audio::aubioTempo.get(),tempoSamplePtr,previewBeats);
-					if (previewBeats->data[0] != 0) {
-						double beatSecs = aubio_tempo_get_last_s(Audio::aubioTempo.get());
-							if (beats.empty()) { // Store time and period of first detected beat.
-								first_beat = beatSecs;
-								first_period = aubio_tempo_get_period_s(Audio::aubioTempo.get());
-							}
-						beats.push_back(beatSecs + pstart);
+			// prepare() runs again while other tracks buffer: find the beats once
+			if (kv.first == "background" && m_preview && m_pos > 0 && !m_previewBeatsFound) {
+				m_previewBeatsFound = true;
+				if (auto* songs = dynamic_cast<ScreenSongs*>(m_game.getScreen("Songs"))) {
+					auto previewSamples = audioBuffer.makePreviewBuffer();
+					double const previewStart = static_cast<double>(m_pos) / srate / 2.0;  // See seek()
+					Song::Beats beats;
+					{
+						std::lock_guard<std::recursive_mutex> l(Audio::aubio_mutex);
+						beats = detectPreviewBeats(*Audio::aubioTempo, *previewSamples, Audio::aubio_hop_size, previewStart);
 					}
-					readptr += Audio::aubio_hop_size;
-				}
-					if (!beats.empty()) {
-						double newBeat = first_beat - first_period;
-						while (newBeat > 0.02) {
-							extra_beats.push_back(newBeat + pstart);
-							newBeat -= first_period;
-						}
-						beats.insert(beats.begin(),extra_beats.rbegin(),extra_beats.rend());
-					}
+					songs->previewBeats().set(m_files, std::move(beats));
 				}
 			}
 		continue;  // Buffering done
@@ -257,10 +257,10 @@ bool Music::prepare() {
 	return ready;
 }
 
-void Music::trackFade(std::string const& name, double fadeLevel) {
+void Music::trackFade(std::string const& name, double level) {
 	auto it = tracks.find(name);
 	if (it == tracks.end()) return;
-	it->second->fadeLevel = fadeLevel;
+	it->second->fadeLevel = level;
 }
 
 void Music::trackPitchBend(std::string const& name, double pitchFactor) {
@@ -308,7 +308,7 @@ struct Synth {
 	double srate; ///< Sample rate
   public:
 	Synth(Notes const& notes, unsigned int sr) : m_notes(notes), srate(sr) {}
-	void operator()(float* begin, float* end, double position) {
+	void operator()(float* begin, float* end, double position, int key) {
 		static double phase = 0.0;
 		for (float *i = begin; i < end; ++i) *i *= 0.3f; // Decrease music volume
 		std::int64_t size = end - begin;
@@ -320,7 +320,7 @@ struct Synth {
 		if (it == m_notes.end() || it->type == Note::Type::SLEEP || it->begin > position) { phase = 0.0; return; }
 		float note = std::fmod(it->note, 12.0f);
 		double d = (note + 1.0) / 13.0;
-		double freq = MusicalScale().setNote(note + 4.0 * 12.0).getFreq();
+		double freq = MusicalScale().setNote(note + 4.0 * 12.0 + key).getFreq();
 		double value = 0.0;
 		// Synthesize tones
 		for (size_t i = 0, iend = mixbuf.size(); i != iend; ++i) {
@@ -334,7 +334,7 @@ struct Synth {
 };
 
 struct Command {
-	enum class Type { TRACK_FADE, TRACK_PITCHBEND, SAMPLE_RESET } type;
+	enum class Type { TRACK_FADE, TRACK_PITCHBEND, SAMPLE_RESET, MUSIC_FADEOUT, MUSIC_KEY } type;
 	std::string track;
 	double factor;
 };
@@ -351,6 +351,7 @@ struct Output {
 	std::unordered_map<std::string, std::unique_ptr<Sample>> samples;
 	std::vector<Command> commands;
 	std::atomic<bool> paused{ false };
+	std::atomic<bool> singing{ false };  // A song is being sung or practiced (for audio/pass-through "Singing Only")
 	Output(): paused(false) {}
 
 	void callbackUpdate() {
@@ -358,7 +359,7 @@ struct Output {
 		if (!l.owns_lock()) return;  // No update now, try again later (cannot stop and wait for mutex to be released)
 		// Move from preloading to playing, if ready
 		if (preloading && preloading->prepare()) {
-			std::clog << "audio/debug: preload done -> playing " << preloading.get() << std::endl;
+			SpdLogger::debug(LogSystem::AUDIO, "preload done -> playing: {}", fmt::ptr(preloading.get()));
 			if (!playing.empty()) playing[0]->fadeRate = -preloading->fadeRate;  // Fade out the old music
 			playing.insert(playing.begin(), std::move(preloading));
 		}
@@ -370,6 +371,13 @@ struct Output {
 				break;
 			case Command::Type::TRACK_PITCHBEND:
 				if (!playing.empty()) playing[0]->trackPitchBend(cmd.track, cmd.factor);
+				break;
+			case Command::Type::MUSIC_FADEOUT:
+				if (!playing.empty()) playing[0]->fadeRate = -cmd.factor;
+				break;
+			case Command::Type::MUSIC_KEY:
+				if (preloading) preloading->setKey(static_cast<int>(cmd.factor));
+				else if (!playing.empty()) playing[0]->setKey(static_cast<int>(cmd.factor));
 				break;
 			case Command::Type::SAMPLE_RESET:
 				auto it = samples.find(cmd.track);
@@ -398,8 +406,10 @@ struct Output {
 			}
 			else { ++i; }
 		}
-		// Mix in microphones (if pass-through is enabled)
-		if (mics.size() > 0 && config["audio/pass-through"].b()) {
+		// Mix in microphones (if pass-through is on, or limited to singing and a song is being sung)
+		// Not reached while paused, so the pause menu is silent too
+		auto const passThrough = static_cast<PassThroughMode>(config["audio/pass-through"].ui());
+		if (mics.size() > 0 && (passThrough == PassThroughMode::On || (passThrough == PassThroughMode::SingingOnly && singing))) {
 			// Decrease music volume
 			float amp = 1.0f / config["audio/pass-through_ratio"].f();
 			if (amp != 1.0f) 
@@ -422,7 +432,7 @@ struct Output {
 		{
 			std::unique_lock<std::mutex> l(synth_mutex, std::defer_lock);
 			if(l.try_lock() && synth.get() && !playing.empty()) {
-				(*synth.get())(begin, end, playing[0]->pos());
+				(*synth.get())(begin, end, playing[0]->pos(), playing[0]->key());
 			}
 		}
 	}
@@ -465,7 +475,8 @@ int Device::operator()(float const* inbuf, float* outbuf, std::ptrdiff_t frames)
 	if (outptr) outptr->callback(outbuf, outbuf + 2 * frames, rate);
 	return paContinue;
 } catch (std::exception& e) {
-	std::cerr << "Exception in audio callback: " << e.what() << std::endl;
+
+	SpdLogger::error(LogSystem::AUDIO, "Exception={}, in audio callback.", e.what());
 	return paAbort;
 }
 
@@ -476,7 +487,7 @@ struct Audio::Impl {
 	bool playback = false;
 	std::string selectedBackend = Audio::backendConfig().getValue();
 	Impl() {
-		std::clog << portaudio::AudioBackends().dump() << std::flush; // Dump PortAudio backends and devices to log.
+		SpdLogger::info(LogSystem::AUDIO, portaudio::AudioBackends().dump()); // Dump PortAudio backends and devices to log.
 		// Parse audio devices from config
 		ConfigItem::StringList devs = config["audio/devices"].sl();
 		for (ConfigItem::StringList::const_iterator it = devs.begin(), end = devs.end(); it != end; ++it) {
@@ -512,21 +523,21 @@ struct Audio::Impl {
 				portaudio::AudioDevices ad(PaHostApiTypeId(PaHostApiNameToHostApiTypeId(selectedBackend)));
 					bool wantOutput = (params.in == 0) ? true : false;
 					int num;
-					std::string msg = "audio/info: Device string empty; will look for a device with at least ";
+					std::string msg{"Device string empty; will look for a device with at least "};
 					if (wantOutput) {
-						msg += std::to_string(params.out) + " output channels.";
+						fmt::format_to(std::back_inserter(msg), "{} output channels.", params.out);
 						num = params.out;
 					}
 					else {
-						msg += std::to_string(params.in) + " input channels.";
+						fmt::format_to(std::back_inserter(msg), "{} input channels.", params.in);
 						num = params.in;
 					}
 					if (!params.dev.empty()) {
-					std::clog << "audio/debug: Will try to find device matching dev: " << params.dev << std::endl;
+					SpdLogger::debug(LogSystem::AUDIO, "Will try to find device matching dev: {}", params.dev);
 					}
-					else { std::clog << msg << std::endl; }
+					else { SpdLogger::info(LogSystem::AUDIO, msg); }
 					portaudio::DeviceInfo const& info = ad.find(params.dev, wantOutput, num);
-					std::clog << "audio/info: Found: " << info.name << ", in: " << info.in << ", out: " << info.out << std::endl;
+					SpdLogger::info(LogSystem::AUDIO, "Found: {}, in: {}, out: {}.", info.name, info.in, info.out);
 				if (info.in < static_cast<int>(params.mics.size())) throw std::runtime_error("Device doesn't have enough input channels");
 				if (info.out < params.out) throw std::runtime_error("Device doesn't have enough output channels");
 				// Match found if we got here, construct a device
@@ -551,16 +562,22 @@ struct Audio::Impl {
 				}
 				// Assign playback output for the first available stereo output
 				if (!playback && d.out == 2) { d.outptr = &output; playback = true; }
-				std::clog << "audio/info: Using audio device: " << info.desc();
-				if (assigned_mics) std::clog << ", input channels: " << assigned_mics;
-				if (params.out) std::clog << ", output channels: " << params.out;
-				std::clog << std::endl;
+				msg = fmt::format("Using audio device: {}; channels assigned:", info.desc());
+				if (assigned_mics > 0) fmt::format_to(std::back_inserter(msg), " input={}", assigned_mics);
+				if (assigned_mics > 0 && params.out > 0) msg.append(",");
+				if (params.out > 0) fmt::format_to(std::back_inserter(msg), " output={}", params.out);
+				SpdLogger::info(LogSystem::AUDIO, msg);
+	
 				// Start capture/playback on this device (likely to throw due to audio system errors)
 				// NOTE: When it throws we want to keep the device in devices to avoid calling ~Device
 				// which often would hit the Pa_CloseStream hang bug and terminate the application.
 				d.start();
-			} catch(std::runtime_error& e) {
-				std::clog << "audio/error: Audio device '" << *it << "': " << e.what() << std::endl;
+			}
+			catch (portaudio::DeviceNotFoundError const& e) {
+				SpdLogger::warn(LogSystem::AUDIO, "Audio device={}, exception={}", *it, e.what());
+			}
+			catch(std::runtime_error const& e) {
+				SpdLogger::error(LogSystem::AUDIO, "Audio device={}, exception={}", *it, e.what());
 			}
 		}
 		// Assign mic buffers to the output for pass-through
@@ -571,7 +588,14 @@ struct Audio::Impl {
 		// stop all audio streams befor destoying the object.
 		// else portaudio will keep sending data to those destroyed
 		// objects.
-		for (auto& device: devices) try { device.stop(); } catch (const std::exception &e) { std::clog << "audio/error: " << e.what(); }
+		for (auto& device: devices) {
+			try {
+				device.stop();
+			}
+			catch (const std::exception &e) {
+				SpdLogger::error(LogSystem::AUDIO, "Error stopping audio device={}, exception={}", device.dev, e.what());
+			}
+		}
 	}
 };
 
@@ -631,17 +655,17 @@ void Audio::unloadSample(std::string const& streamId) {
 
 void Audio::playMusic(Game& game, Audio::Files const& filenames, bool preview, double fadeTime, double startPos) {
 	Output& o = self->output;
-	auto m = std::make_unique<Music>(game, filenames, getSR(), preview);
+	auto m = std::make_unique<Music>(game, filenames, static_cast<unsigned>(getSR()), preview);
 	m->seek(startPos);
 	m->fadeRate = 1.0 / getSR() / fadeTime;
 	// Format debug message
-	std::string logmsg = "audio/debug: playMusic(";
-	for (auto& kv: filenames) logmsg += kv.first + "=" + kv.second.filename().string() + ", ";
-	logmsg += ") -> ";
-	std::clog << logmsg << m.get() << std::endl;
+	std::string logmsg{"audio/debug: playMusic("};
+	for (auto& kv: filenames) fmt::format_to(std::back_inserter(logmsg), fmt::runtime("{}={}{}"), kv.first, kv.second.filename().string(), filenames.size() > 1 ? ", " : "");
+	fmt::format_to(std::back_inserter(logmsg), ") -> {}", fmt::ptr(m.get()));
+	SpdLogger::debug(LogSystem::AUDIO, logmsg);
 	// Send to audio playback thread
 	std::lock_guard<std::mutex> l(o.mutex);
-	if (o.preloading) std::clog << "audio/debug: earlier music still preloading, disposing " << o.preloading.get() << std::endl;
+	if (o.preloading) SpdLogger::debug(LogSystem::AUDIO, "earlier music still preloading, disposing {}", fmt::ptr(o.preloading.get()));
 	o.preloading = std::move(m);
 	o.disposing.clear();  // Delete disposed streams
 	o.commands.clear();  // Remove old unprocessed commands (they should not apply to the new music)
@@ -671,6 +695,13 @@ void Audio::fadeout(Game& game, double fadeTime) {
 		std::lock_guard<std::mutex> l(o.synth_mutex);
 		o.synth.reset();
 	}
+}
+
+void Audio::fadeoutCurrent(double fadeTime) {
+	Output& o = self->output;
+	std::lock_guard<std::mutex> l(o.mutex);
+	Command cmd = { Command::Type::MUSIC_FADEOUT, "", 1.0 / getSR() / fadeTime };
+	o.commands.push_back(cmd);
 }
 
 double Audio::getPosition() const {
@@ -707,6 +738,7 @@ void Audio::seekPos(double pos) {
 
 void Audio::pause(bool state) { self->output.paused = state; }
 bool Audio::isPaused() const { return self->output.paused; }
+void Audio::setSinging(bool singing) { self->output.singing = singing; }
 
 void Audio::streamFade(std::string track, double fadeLevel) {
 	Output& o = self->output;
@@ -722,11 +754,18 @@ void Audio::streamBend(std::string track, double pitchFactor) {
 	o.commands.push_back(cmd);
 }
 
+void Audio::setKey(int semitones) {
+	Output& o = self->output;
+	std::lock_guard<std::mutex> l(o.mutex);
+	Command cmd = { Command::Type::MUSIC_KEY, "", static_cast<double>(semitones) };
+	o.commands.push_back(cmd);
+}
+
 void Audio::toggleSynth(Notes const& notes) {
 	Output& o = self->output;
 	std::lock_guard<std::mutex> l(o.synth_mutex);
 	if (o.synth.get()) o.synth.reset();
-	else o.synth = std::make_unique<Synth>(notes, getSR());
+	else o.synth = std::make_unique<Synth>(notes, static_cast<unsigned>(getSR()));
 }
 
 void Audio::toggleCenterChannelSuppressor() {

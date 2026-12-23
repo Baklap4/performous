@@ -14,25 +14,25 @@
     The autocomplete makes use of the TypeAhead library.
 */
 $("#search-tab").click(function (){
-    $.get("api/getDataBase.json?sort=artist&order=ascending", function (data) {
-        var database = data;
-        var input = $("#search-field");
-        input.typeahead({
-            source: database,
-            autoSelect: false,
-            items: 10,
-            select: function (e) {
-                var val = this.$menu.find(".active").data("value");
-                if(val) {
-                    addSong(JSON.stringify(val));
-                    $("#search-field").val("");
-                } else {
-                    $("#search-database").click();
-                    $(".typeahead.dropdown-menu").hide();
-                }
-            }
-        });
-    });
+    //$.get("api/getDataBase.json?sort=artist&order=ascending", function (data) {
+    //    var database = data;
+    //    var input = $("#search-field");
+    //    input.typeahead({
+    //        source: database,
+    //        autoSelect: false,
+    //        items: 10,
+    //        select: function (e) {
+    //            var val = this.$menu.find(".active").data("value");
+    //            if(val) {
+    //                addSong(JSON.stringify(val));
+    //                $("#search-field").val("");
+    //            } else {
+    //                $("#search-database").click();
+    //                $(".typeahead.dropdown-menu").hide();
+    //            }
+    //        }
+    //    });
+    //});
 });
 
 /*
@@ -50,18 +50,14 @@ $("#search-database").click(function (e, callback) {
             clearList("searched-songs");
 
             $.each(database, function (iterator, songObject) {
-                var songMeta = "";
-                songMeta += songObject.Language.length > 0 ? " | " + songObject.Language : "";
-                songMeta += songObject.Edition.length > 0 ? " | " + songObject.Edition : "";
-                songMeta += songObject.ProvidedBy.length > 0 ? " | " + songObject.ProvidedBy : "";
-                songMeta += songObject.Comment.length > 0 ? " | " + songObject.Comment : "";
+                var songMeta = buildSongMeta(songObject);
                 var errorMeta = songObject.HasError ? "⚠️" : "";
-                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + songObject.Artist + " - " + songObject.Title + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
+                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + escapeHtml(songObject.Artist) + " - " + escapeHtml(songObject.Title) + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
                 $("#searched-songs-" + iterator).data("songObject", JSON.stringify(songObject));
             });
 
             if(database.length === 0) {
-                buildAlertMessage("no_songs_found_with_current_filtery.", "warning");
+                buildAlertMessage("no_songs_found_with_current_filter.", "warning");
             }
             if(typeof callback === "function") {
                 callback();
@@ -83,15 +79,10 @@ $("#search-database").click(function (e, callback) {
 
             clearList("searched-songs");
             $.each(database, function (iterator, songObject) {
-                var songMeta = "";
-                songMeta += songObject.Language.length > 0 ? " | " + songObject.Language : "";
-                songMeta += songObject.Edition.length > 0 ? " | " + songObject.Edition : "";
-                songMeta += songObject.Source.length > 0 ? " | " + songObject.Source : "";
-                songMeta += songObject.App.length > 0 ? " | " + songObject.App : "";
-                songMeta += songObject.AppVersion.length > 0 ? " | " + songObject.AppVersion : "";
-                songMeta += songObject.Comment.length > 0 ? " | " + songObject.Comment : "";
+                var songMeta = buildSongMeta(songObject);
                 var errorMeta = songObject.HasError ? "⚠️" : "";
-                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + songObject.Artist + " - " + songObject.Title + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
+                var supportsInstrumentalMeta = songObject.SupportsInstrumental ? "🎸" : "";
+                $("#searched-songs").append("<a href=\"#\" id=\"searched-songs-" + iterator + "\" class=\"list-group-item\" >" + errorMeta + supportsInstrumentalMeta + escapeHtml(songObject.Artist) + " - " + escapeHtml(songObject.Title) + songMeta + "<span class=\"glyphicon glyphicon-plus\"></span></a>");
                 $("#searched-songs-" + iterator).data("songObject", JSON.stringify(songObject));
             });
 
@@ -103,7 +94,7 @@ $("#search-database").click(function (e, callback) {
             }
         },
         error: function(jqXHR, textStatus, errorThrown) {
-            
+            buildAlertMessage("failed_searching_for_songs!", "danger");
         }
     });
 });

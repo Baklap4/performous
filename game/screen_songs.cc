@@ -95,11 +95,13 @@ void ScreenSongs::manageEvent(input::NavEvent const& event) {
 		if (m_menu.isOpen()) m_menu.move(1);
 		else menuBrowse(Songs::SortChange::FORWARD);
 	}
+	else if (nav == input::NavButton::HOME) m_songs.setToTarget(0);
+	else if (nav == input::NavButton::END) m_songs.setToTarget(-1);
 	else if (nav == input::NavButton::MOREUP) m_songs.advance(-10);
 	else if (nav == input::NavButton::MOREDOWN) m_songs.advance(10);
 	else if (m_jukebox) {
 		if (nav == input::NavButton::CANCEL) m_jukebox = false;
-		else if (nav == input::NavButton::START) { addSong(); sing(); }
+		else if (nav == input::NavButton::START) { if (addSong()) sing(); }  // Like the normal path: only sing if the song was queued first
 		else if (event.menu == input::NavMenu::B_NEXT)  m_audio.seek(-5);
 		else if (event.menu == input::NavMenu::B_PREV) m_audio.seek(5);
 		else if (nav == input::NavButton::MOREUP) m_audio.seek(-30);
@@ -198,7 +200,6 @@ void ScreenSongs::update() {
 	if (m_playing != music) songChange = true;
 	// Switch songs if needed, only when the user is not browsing for a moment
 	if (!songChange) return;
-	ScreenSongs::previewBeatsBuffer.reset(new_fvec(1));
 	{
 	std::lock_guard<std::recursive_mutex> l(Audio::aubio_mutex);
 	Audio::aubioTempo.reset(new_aubio_tempo("default", Audio::aubio_win_size, Audio::aubio_hop_size, static_cast<uint_t>(Audio::getSR())));
@@ -219,20 +220,23 @@ void ScreenSongs::update() {
 bool ScreenSongs::addSong() {
 	auto& pl = getGame().getCurrentPlayList();
 	auto song = m_songs.currentPtr();
-	if (song->loadStatus != Song::LoadStatus::ERROR) {
+	if (!song) return false;
+	if (song->loadStatus != Song::LoadStatus::PARSERERROR) {
 		pl.addSong(song);
 	}
 	else {
 		getGame().dialog(_("Song load status is error. Please check what's wrong with it."));
 	}
-	auto size = pl.getList().size();
+	auto size = pl.size();
 
 	return size == 1;
 }
 
 void ScreenSongs::sing() {
 	ScreenSing& ss = dynamic_cast<ScreenSing&>(*getGame().getScreen("Sing"));
-	ss.setSong(getGame().getCurrentPlayList().getNext());
+	auto next = getGame().getCurrentPlayList().getNext();
+	if (!next) return;  // Emptied from a phone meanwhile
+	ss.setSong(next);
 	getGame().activateScreen("Sing");
 }
 
@@ -259,9 +263,7 @@ void ScreenSongs::drawJukebox() {
 			s.draw(window);
 		}
 		// Format && draw the song information text
-		std::ostringstream oss_song;
-		oss_song << song.title << '\n' << song.artist;
-		theme->song.draw(window, oss_song.str());
+		theme->song.draw(window, fmt::format("{}\n{}", song.title, song.artist));
 	}
 }
 
@@ -284,7 +286,10 @@ void ScreenSongs::drawMultimedia() {
 				m_songbg->draw(window, m_songbg->dimensions, TexCoords(static_cast<float>(x), 0.0f, static_cast<float>(x + 5.0), 5.0f));
 			}
 		}
-		if (m_video.get()) m_video->render(window, time);
+		if (m_video.get()) {
+			m_video->renderBackdrop(window);  // Black out the background in letterbox gaps
+			m_video->render(window, time, 1.0f);
+		}
 	}
 	if (!m_jukebox) {
 		m_songbg_ground->draw(window);
@@ -297,45 +302,43 @@ void ScreenSongs::draw() {
 	update();
 	drawMultimedia();
 
-	std::ostringstream oss_song, oss_order;
 	auto hiscore = std::string{};
-
+	std::string songText, orderText;
 	// Test if there are no songs
 	if (m_songs.empty()) {
 		// Format the song information text
 		if (!m_search.text.empty()) {
-			oss_song << _("Sorry, no songs match the search!");
-			oss_order << m_search.text;
+			songText = _("Sorry, no songs match the search!");
+			orderText = m_search.text;
 		} else if (m_songs.typeNum()) {
-			oss_song << _("Sorry, no songs match the filter!");
-			oss_order << m_songs.typeDesc();
+			songText = _("Sorry, no songs match the filter!");
+			orderText = m_songs.typeDesc();
 		} else {
-			oss_song << _("No songs found!");
-			oss_order << _("Visit performous.org for free songs");
+			songText = _("No songs found!");
+			orderText = _("Visit performous.org for free songs");
 		}
 	} else {
 		Song& song = m_songs.current();
 		// Format the song information text
-		oss_song << song.artist << ": " << song.title;
+		songText = fmt::format("{}: {}", song.artist, song.title);
 		hiscore = getHighScoreText();
 		// Escaped bytes of UTF-8 must be used here for compatibility with Windows (MSVC, mingw)
-		char const* VERT_ARROW = "\xe2\x86\x95 ";  // ↕
-		char const* HORIZ_ARROW = "\xe2\x86\x94 ";  // ↔
-		char const* ENTER = "\xe2\x86\xb5 ";  // ↵
-		char const* PAD = "   ";
+		char const* VERT_ARROW = "\xe2\x86\x95";  // ↕
+		char const* HORIZ_ARROW = "\xe2\x86\x94";  // ↔
+		char const* ENTER = "\xe2\x86\xb5";  // ↵
 		switch (m_menuPos) {
 		case 1:
-			if (!m_search.text.empty()) oss_order << m_search.text;
-			else if (m_songs.typeNum()) oss_order << m_songs.typeDesc();
-			else if (m_songs.sortNum()) oss_order << m_songs.getSortDescription();
-			else oss_order << _("<type in to search>") << PAD << HORIZ_ARROW << _("songs") << PAD << VERT_ARROW << _("options");
+			if (!m_search.text.empty()) orderText.append(m_search.text);
+			else if (m_songs.typeNum()) orderText.append(m_songs.typeDesc());
+			else if (m_songs.sortNum()) orderText.append(m_songs.getSortDescription());
+			else fmt::format_to(std::back_inserter(orderText), "{}   {} {}    {} {}", _("<type in to search>"), HORIZ_ARROW, _("songs"), VERT_ARROW, _("options"));
 			break;
-		case 2: oss_order << HORIZ_ARROW << _("sort order: ") << m_songs.getSortDescription(); break;
-		case 3: oss_order << HORIZ_ARROW << _("type filter: ") << m_songs.typeDesc(); break;
-		case 4: oss_order << HORIZ_ARROW << _("hiscores") << PAD << ENTER << _("jukebox mode"); break;
+		case 2: fmt::format_to(std::back_inserter(orderText), "{} {} {}", HORIZ_ARROW, _("sort order: "), m_songs.getSortDescription()); break;
+		case 3: fmt::format_to(std::back_inserter(orderText), "{} {} {}", HORIZ_ARROW, _("type filter: "), m_songs.typeDesc()); break;
+		case 4: fmt::format_to(std::back_inserter(orderText), "{} {}   {} {}", HORIZ_ARROW, _("hiscores"), ENTER, _("jukebox mode")); break;
 		case 0:
-			bool empty = getGame().getCurrentPlayList().isEmpty();
-			oss_order << ENTER << (empty ? _("start a playlist with this song!") : _("open the playlist menu"));
+			bool empty = getGame().getCurrentPlayList().isEmpty(); 
+			orderText = fmt::format(fmt::runtime("{} {}"), ENTER, empty ? _("start a playlist with this song!") : _("open the playlist menu"));
 			break;
 		}
 	}
@@ -344,8 +347,8 @@ void ScreenSongs::draw() {
 	else {
 		auto& window = getGame().getWindow();
 		// Draw song and order texts
-		theme->song.draw(window, oss_song.str());
-		theme->order.draw(window, oss_order.str());
+		theme->song.draw(window, songText);
+		theme->order.draw(window, orderText);
 		drawInstruments(Dimensions(1.0f).fixedHeight(0.09f).right(0.45f).screenTop(0.02f));
 		theme->hiscores.draw(window, hiscore);
 	}
@@ -353,46 +356,60 @@ void ScreenSongs::draw() {
 	if (m_menu.isOpen()) drawMenu();
 }
 
+
+/**
+  * \brief    Renders the Song's high score table of historical player scores.
+  *
+  * \note     Columns score/player/datestamp are simply tab delimited at this stage, 
+  *           newlines between scores.   We rely on the string->bitmap rendering to 
+  *           align these into columns later.
+  */
 std::string ScreenSongs::getHighScoreText() const {
 	auto const scores = m_database.queryPerSongHiscore(m_songs.currentPtr());
 	auto const datetimeFormat = config["game/datetime_format"].so();
-	auto const maxLines = 8;
+	// The list fits about this many scores per track. Older versions never kept more, but with
+	// game/highscore_maximum_stored_scores at 0 (no limit) a song can have many more.
+	auto const maxScoresPerTrack = 16u;
 
 	// Reorder hiscores by track / score
 	std::map<std::string, std::multiset<HiscoreItem>> scoresByTrack;
 	for (auto const& hi: scores)
 		scoresByTrack[hi.track].insert(hi);
 
-	auto const scoreFormatter = [](auto& stream, auto const& score){
-		stream << std::setw(10) << std::right << score << " \t";
-	};
-	auto const playerFormatter = [this](auto& stream, auto const& playerId) {
+	auto const playerFormatter = [this](std::string& string, auto const& playerId) {
 		const auto player = m_database.getPlayers().lookup(playerId);
-
-		stream << std::setw(25) << std::left << player.value_or("Unknown player Id " + std::to_string(playerId));
+		fmt::format_to(std::back_inserter(string), "{: <}", player.value_or(fmt::format("Unknown player ID: {}", playerId)));
 	};
-	auto const timeFormatter = [datetimeFormat](auto& stream, auto const& unixtime){
+	auto const timeFormatter = [datetimeFormat](std::string& string, auto const& unixtime) {
 		if(unixtime.count()) {
-			stream << " \t" << format(unixtime, datetimeFormat);
+			std::string formatted;
+			try {
+				formatted = timeFormat(unixtime, datetimeFormat);  // "%~" gives e.g. "just now" for the song just sung
+			} catch (std::exception const&) {
+				formatted = timeFormat(unixtime, "%Y-%m-%d %H:%M");  // the player's own format, with a code fmt does not know
+			}
+			std::replace(formatted.begin(), formatted.end(), ' ', '\t');  // time & date display in columns
+			fmt::format_to(std::back_inserter(string), " \t{}", formatted);
 		}
 	};
-	auto stream = std::stringstream();
-	auto n = 0;
-	for (auto const& [track, scores]: scoresByTrack) {
-		stream << track << ":\n";
-		for (auto const& score: scores) {
-			scoreFormatter(stream, score.score);
-			playerFormatter(stream, score.playerid);
-			timeFormatter(stream, score.unixtime);
-			stream << "\n";
+	std::string ret;
+	for (auto const& [track, trackScores]: scoresByTrack) {
+		fmt::format_to(std::back_inserter(ret), "{}:\n", track);  // The part of the song played, e.g: "Vocals"
+		// One line for each player score, best first
+		auto shown = 0u;
+		for (auto const& score: trackScores) {
+			if (shown++ == maxScoresPerTrack) {
+				break;
+			}
+			fmt::format_to(std::back_inserter(ret), "{:>10L}\t", score.score);   // score
+			playerFormatter(ret, score.playerid);                                // player name
+			timeFormatter(ret, score.unixtime);                                  // date-stamp
+			ret.append("\n");
 		}
-		stream << "\n";
-		if(++n == maxLines) {
-			break;
-		}
+		ret.append("\n");
 	}
 
-	return stream.str();
+	return ret;
 }
 
 void ScreenSongs::drawCovers() {
@@ -406,11 +423,14 @@ void ScreenSongs::drawCovers() {
 	double beat = 0.5 + m_idleTimer.get() / 2.0;  // 30 BPM
 	if (ss > 0) {
 		// Use actual song BPM. FIXME: Should only do this if currentId is also playing.
-		if (m_songs.currentPtr() && m_songs.currentPtr()->music == m_playing) {
-				if (m_songs.currentPtr()->hasControllers() || !m_songs.currentPtr()->beats.empty()) {
+		auto const song = m_songs.currentPtr();
+		if (song && song->music == m_playing) {
+			// Instruments have their beats in the song; for the others, the audio thread finds them in the preview
+			auto const previewBeats = song->hasControllers() ? nullptr : m_previewBeats.get(song->music);
+			if (song->hasControllers() || (previewBeats && !previewBeats->empty())) {
 				double t = m_audio.getPosition() - config["audio/video_delay"].f();
-				Song::Beats const& beats = m_songs.current().beats;
-				auto it = std::lower_bound(m_songs.currentPtr()->hasControllers() ? beats.begin() : (beats.begin() + 1), beats.end(), t);
+				Song::Beats const& beats = previewBeats ? *previewBeats : song->beats;
+				auto it = std::lower_bound(song->hasControllers() ? beats.begin() : (beats.begin() + 1), beats.end(), t);
 				if (it != beats.begin() && it != beats.end()) {
 					double t1 = *(it - 1), t2 = *it;
 					beat = (t - t1) / (t2 - t1);
@@ -459,7 +479,7 @@ void ScreenSongs::drawCovers() {
 		s.draw(window);
 	}
 	// Draw the playlist
-	auto const& playlist = getGame().getCurrentPlayList().getList();
+	auto const playlist = getGame().getCurrentPlayList().getList();
 	float c = static_cast<float>(m_menuPos == 0 /* Playlist */ ? beat : 1.0);
 	ColorTrans c1(window, Color(c, c, c));
 	for (size_t i = playlist.size() - 1; i < playlist.size(); --i) {
@@ -477,7 +497,7 @@ void ScreenSongs::drawCovers() {
 
 Texture* ScreenSongs::loadTextureFromMap(fs::path path) {
 	if(m_covers.find(path) == m_covers.end()) {
-		m_covers.insert({ path, std::make_unique<Texture>(path) });
+		m_covers.insert({ path, std::make_unique<Texture>(path, Texture::Use::COVER) });
 	}
 	try {
 		return m_covers.at(path).get();
@@ -598,8 +618,6 @@ void ScreenSongs::drawMenu() {
 	}
 	m_menu.dimensions.stretch(w, h);
 }
-
-std::unique_ptr<fvec_t, void(*)(fvec_t*)> ScreenSongs::previewBeatsBuffer = std::unique_ptr<fvec_t, void(*)(fvec_t*)>(new_fvec(1), [](fvec_t* p){del_fvec(p);});
 
 void ScreenSongs::createPlaylistMenu() {
 	m_menu.clear();

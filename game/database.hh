@@ -38,11 +38,10 @@ public:
 	~Database();
 
 	/**Loads the whole database from xml.
-	  @exception bad_cast may be thrown if xml element is not of correct type
-	  @exception xmlpp exceptions may be thrown on any parse errors
-	  @exception PlayersException if some conditions of players fail (e.g. no id)
-	  @exception HiscoreException if some hiscore conditions fail (e.g. score too high)
-	  @exception SongItemsExceptions if some songs conditions fail (e.g. no id)
+	  A bad player, song or hiscore entry (e.g. no id, or a score too high) is left out and logged,
+	  and the others are still loaded. If any entry is left out, or the file cannot be read at all,
+	  a copy of the file is kept as database.xml.bad (or .bad.1, .bad.2, ... if older copies exist),
+	  because save() writes only what was loaded.
 	  @post filled database
 	  */
 	void load();
@@ -58,14 +57,18 @@ public:
 	friend class LayoutSinger;
 	friend class NoteGraph;
 	friend class Engine;
+	friend struct DatabaseTestAccess; ///< The unit tests set the current scores
 private: // will be bypassed by above friend declaration
 	typedef std::list<Player> cur_players_t;
 	typedef std::list<ScoreItem> cur_scores_t;
+	typedef std::map<std::string, PlayerId> players_devices_t;
 
 	//This fields are misused as additional parameters
 	cur_players_t cur;
 	cur_scores_t scores;
 
+	/// Remembers which player was last selected for a given score source device, see rememberedPlayerForDevice().
+	players_devices_t playersByDevices;
 public: // methods for database management
 
 	/**A facade for Players::addPlayer.*/
@@ -77,6 +80,11 @@ public: // methods for database management
 	 The ids will be looked up first by using the songs and current players data.
 	 */
 	void addHiscore(std::shared_ptr<Song> s);
+
+	/**Looks up which player was last selected for the given score source device (e.g. a microphone id),
+	  so that a returning player can be pre-selected instead of searched for by name each time.
+	 */
+	std::optional<PlayerId> rememberedPlayerForDevice(std::string const& deviceId) const;
 
 public: // methods for database queries
 	/**A facade for Hiscore::reachedHiscore.

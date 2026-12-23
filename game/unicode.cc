@@ -1,8 +1,10 @@
 #include "unicode.hh"
 
 #include "configuration.hh"
-#include "game.hh"
+#include "i18n.hh"
+#include "log.hh"
 
+#include <optional>
 #include <regex>
 #include <stdexcept>
 #include <unicode/unistr.h>
@@ -56,10 +58,9 @@ std::string UnicodeUtil::getCharset (std::string_view& str) {
 		&is_reliable);
 
 	if (!is_reliable) {
-			std::clog << "unicode/warning: detected encoding (" << MimeEncodingName(encoding) << ") for text: " << ((str.size() <= 256) ? str : str.substr(0,255)) <<
-			" was flagged as not reliable." << std::endl; // Magic number, so sue me.
+		std::string_view textSample{str.data(), str.size() <= 256 ? str.length() : 255}; // Magic number, so sue me.
+		SpdLogger::info(LogSystem::I18N, "Detected encoding={}, for text sample='{}' not reliable.", MimeEncodingName(encoding), textSample); 
 	}
-
 	return MimeEncodingName(encoding);
 }
 
@@ -69,7 +70,9 @@ std::string UnicodeUtil::convertToUTF8 (std::string_view str, std::string _filen
 	if (assumeUTF8) charset = "UTF-8";
 	else charset = UnicodeUtil::getCharset(str);
 		if (charset != "UTF-8") {
-			if (!_filename.empty()) std::clog << "unicode/info: " << _filename << " does not appear to be UTF-8; (" << charset << ") detected." << std::endl; 
+			if (!_filename.empty()) {
+				SpdLogger::info(LogSystem::I18N, "Filename={} does not seem to be UTF-8. Detected encoding={}", _filename, charset);
+			}
 			ustring = UnicodeUtil::getConverter(charset).convertToUTF16(str);
 		}
 	else {
@@ -95,10 +98,16 @@ std::string UnicodeUtil::convertToUTF8 (std::string_view str, std::string _filen
 	}
 	else {
 		if (!ret.empty()) {
-			std::clog << "unicode/error: tried to convert text in an unknown encoding: " << charset << std::endl;
+			SpdLogger::error(LogSystem::I18N, "Unable to convert text in unknown encoding={}", charset);
 		}
 	}
 	removeUTF8BOM(ret);
+	return ret;
+}
+
+std::string UnicodeUtil::convertToUTF8From (std::string_view str, std::string const& charset) {
+	std::string ret;
+	getConverter(charset).convertToUTF16(str).toUTF8String(ret);
 	return ret;
 }
 
@@ -160,8 +169,8 @@ bool UnicodeUtil::isRTL(std::string_view str) {
 	);
 	if (_unicodeError.isSuccess()) _return = (ubidi_getDirection(_uBiDiObj.get()) != UBIDI_LTR);
 	else {
-		std::clog << "unicode/warning: Error (" << std::to_string(_unicodeError.get()) << ": " << _unicodeError.errorName() << "), determining text direction for: " << str << ", will assume LTR." << std::endl;
-		}
+		SpdLogger::warning(LogSystem::I18N, "Error determining text direction. Will assume LTR. Text='{}', error={}: {}", str, static_cast<int>(_unicodeError.get()), _unicodeError.errorName());
+	}
 	return _return;
 }
 
@@ -177,21 +186,43 @@ std::string UnicodeUtil::toTitle (std::string_view str) {
 	return convertToUTF8 (str, "", CaseMapping::TITLE);
 }
 
-void UnicodeUtil::collate (songMetadata& stringmap) {
-	for (auto const& [key, value]: stringmap) { 
-		ConfigItem::StringList termsToCollate = config["game/sorting_ignore"].sl();
-		std::string pattern = std::string ("^((");
-		for (auto term : termsToCollate) {
-			if (term != termsToCollate.front()) {
-				pattern += std::string("|");
-			}
-			pattern += term;
-			if (term == termsToCollate.back()) {
-				pattern += std::string(")\\s(.+))$");
-			}
+namespace {
+	std::string escapeRegex(std::string const& text) {
+		static std::string const special = "\\^$.|?*+()[]{}";
+		std::string out;
+		for (char c: text) {
+			if (special.find(c) != std::string::npos) out += '\\';
+			out += c;
 		}
-		std::string collatedString = regex_replace(convertToUTF8(value),
-		std::regex(pattern, std::regex_constants::icase), "$3,$2");
-		stringmap[key] = collatedString;
+		return out;
+	}
+
+	/// The pattern for collate(), built once for each list of leading words to ignore rather than for every string.
+	/// Null when the list is empty (nothing to move).
+	std::shared_ptr<std::regex const> collatePattern(ConfigItem::StringList const& terms) {
+		static std::mutex mutex;  // Songs are collated on the song loader thread as well as the main thread
+		static std::optional<ConfigItem::StringList> builtFor;
+		static std::shared_ptr<std::regex const> pattern;
+		std::lock_guard<std::mutex> l(mutex);
+		if (builtFor != terms) {
+			std::string alternatives;
+			for (auto const& term: terms) {
+				if (term.empty()) continue;
+				if (!alternatives.empty()) alternatives += '|';
+				alternatives += escapeRegex(term);
+			}
+			// "The Beatles" -> "Beatles,The"
+			pattern = alternatives.empty() ? nullptr : std::make_shared<std::regex const>("^((" + alternatives + ")\\s(.+))$", std::regex_constants::icase);
+			builtFor = terms;
+		}
+		return pattern;
+	}
+}
+
+void UnicodeUtil::collate (songMetadata& stringmap) {
+	auto const pattern = collatePattern(config["game/sorting_ignore"].sl());
+	for (auto& [key, value]: stringmap) {
+		std::string utf8 = convertToUTF8(value);
+		value = pattern ? std::regex_replace(utf8, *pattern, "$3,$2") : std::move(utf8);
 	}
 }

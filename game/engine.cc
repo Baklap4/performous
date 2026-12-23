@@ -5,10 +5,12 @@
 #include "song.hh"
 #include "database.hh"
 #include "configuration.hh"
+#include "log.hh"
+#include "vocalengine.hh"
 #include <iostream>
 #include <list>
 
-const double Engine::TIMESTEP = 0.01;
+const double Engine::TIMESTEP = VocalEngine::TIMESTEP;
 
 Engine::Engine(Audio& audio, VocalTrackPtrs vocals, Database& database):
   m_audio(audio), m_time(), m_quit(), m_database(database)
@@ -28,7 +30,7 @@ Engine::Engine(Audio& audio, VocalTrackPtrs vocals, Database& database):
 	m_thread.reset(new std::thread(std::ref(*this)));
 }
 
-void Engine::operator()() {
+void Engine::operator()() try {
 	while (!m_quit) {
 		for (Player& player: m_database.cur) player.prepare();
 		double t = m_audio.getPosition() - config["audio/round-trip"].f();
@@ -38,4 +40,7 @@ void Engine::operator()() {
 		for (Player& player: m_database.cur) player.update();
 		m_time += TIMESTEP;
 	}
+} catch (std::exception const& e) {
+	// An exception escaping a thread function calls std::terminate: stop scoring instead of killing the game
+	SpdLogger::error(LogSystem::SINGING, "Singing engine stopped, exception={}", e.what());
 }

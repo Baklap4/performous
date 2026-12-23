@@ -26,18 +26,21 @@
 #include "screen_players.hh"
 #include "screen_playlist.hh"
 
-#include <fmt/format.h>
 #include <boost/program_options.hpp>
+#include <fmt/format.h>
+#include <SDL_keyboard.h>
+#include <SDL_scancode.h>
+#include <spdlog/spdlog.h>
+
 #include <cstdlib>
 #include <cstdint>
 #include <csignal>
+#include <exception>
+#include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
-
-// Disable main level exception handling for debug builds (because gdb cannot properly catch throwing otherwise)
-#define RUNTIME_ERROR std::runtime_error
-#define EXCEPTION std::exception
 
 bool g_take_screenshot = false;
 
@@ -71,8 +74,8 @@ static void checkEvents(Game& gm, Time eventTime) {
 		// Screens always receive SDL events that were not already handled here
 		gm.getCurrentScreen()->manageEvent(event);
 	}
-	for (input::NavEvent event; gm.controllers.getNav(event); ) {
-		input::NavButton nav = event.button;
+	for (input::NavEvent navEvent; gm.controllers.getNav(navEvent); ) {
+		input::NavButton nav = navEvent.button;
 		// Volume control
 		if (nav == input::NavButton::VOLUME_UP || nav == input::NavButton::VOLUME_DOWN) {
 			std::string curS = gm.getCurrentScreen()->getName();
@@ -88,7 +91,7 @@ static void checkEvents(Game& gm, Time eventTime) {
 		// If a dialog is open, any nav event will close it
 		if (gm.isDialogOpen()) { gm.closeDialog(); }
 		// Let the current screen handle other events
-		gm.getCurrentScreen()->manageEvent(event);
+		gm.getCurrentScreen()->manageEvent(navEvent);
 	}
 
 	// Need to toggle full screen mode or adjust resolution?
@@ -97,14 +100,11 @@ static void checkEvents(Game& gm, Time eventTime) {
 
 void mainLoop(std::string const& songlist) {
 	Window window{};
-
-	Platform platform;
-	std::clog << "core/notice: Starting the audio subsystem (errors printed on console may be ignored)." << std::endl;
-	std::clog << "core/info: Loading assets." << std::endl;
+	SpdLogger::info(LogSystem::LOGGER, "Loading assets...");
 	TranslationEngine localization;
 	TextureLoader m_loader;
 	Backgrounds backgrounds;
-	Database database(getConfigDir() / "database.xml");
+	Database database(PathCache::getConfigDir() / "database.xml");
 	Songs songs(database, songlist);
 	loadFonts();
 
@@ -146,61 +146,69 @@ void mainLoop(std::string const& songlist) {
 	// Main loop
 	auto time = Clock::now();
 	unsigned frames = 0;
-	std::clog << "core/info: Assets loaded, entering main loop." << std::endl;
+	// Each part of a frame is tried on its own: an error in one may come back on every frame, and if it stopped the parts
+	// after it too, the game would no longer respond to the player
+	auto const tryPart = [&gm](auto const& part) {
+		try {
+			part();
+		} catch (std::runtime_error const& e) {
+			gm.reportError(e.what());
+		}
+	};
+	SpdLogger::info(LogSystem::LOGGER, "Assets loaded, entering main loop.");
 	while (!gm.isFinished()) {
 		Profiler prof("mainloop");
 		bool benchmarking = config["graphic/fps"].b();
 		if (songs.doneLoading == true && songs.displayedAlert == false) {
-			gm.dialog(fmt::format(_("Done Loading!\n Loaded {0} songs."), songs.loadedSongs()));
+			gm.dialog(fmt::format(fmt::runtime(_("Done Loading!\n Loaded {0} songs.")), songs.loadedSongs()));
 			songs.displayedAlert = true;
 		}
 		if (g_take_screenshot) {
 			try {
 				window.screenshot();
 				gm.flashMessage(_("Screenshot taken!"));
-			} catch (EXCEPTION& e) {
-				std::cerr << "ERROR: " << e.what() << std::endl;
+			} catch (std::exception& e) {
+				SpdLogger::error(LogSystem::IMAGE, "Screenshot failed, exception={}", e.what());
 				gm.flashMessage(_("Screenshot failed!"));
 			}
 			g_take_screenshot = false;
 		}
 		gm.updateScreen();  // exit/enter, any exception is fatal error
 		if (benchmarking) prof("misc");
-		try {
+		tryPart([&] {
 			window.blank();
 			// Draw
 			window.render(gm, [&gm]{ gm.drawScreen(); });
 			if (benchmarking) { glFinish(); prof("draw"); }
-			// Display (and wait until next frame)
-			window.swap();
-			if (benchmarking) { glFinish(); prof("swap"); }
+		});
+		// Display (and wait until next frame)
+		window.swap();
+		if (benchmarking) { glFinish(); prof("swap"); }
+		tryPart([&] {
 			updateTextures();
 			gm.prepareScreen();
 			if (benchmarking) { glFinish(); prof("textures"); }
-			if (benchmarking) {
-				++frames;
-				if (Clock::now() - time > 1s) {
-					std::ostringstream oss;
-					oss << frames << " FPS";
-					gm.flashMessage(oss.str());
-					time += 1s;
-					frames = 0;
-				}
-			} else {
-				std::this_thread::sleep_until(time + 10ms); // Max 100 FPS
-				time = Clock::now();
+		});
+		if (benchmarking) {
+			++frames;
+			if (Clock::now() - time > 1s) {
+				gm.flashMessage(fmt::format("{} FPS", frames));
+				time += 1s;
 				frames = 0;
 			}
-			if (benchmarking) prof("fpsctrl");
+		} else {
+			std::this_thread::sleep_until(time + 10ms); // Max 100 FPS
+			time = Clock::now();
+			frames = 0;
+		}
+		if (benchmarking) prof("fpsctrl");
+		tryPart([&] {
 			// Process events for the next frame
 			auto eventTime = Clock::now();
 			gm.controllers.process(eventTime);
 			checkEvents(gm, eventTime);
 			if (benchmarking) prof("events");
-			} catch (RUNTIME_ERROR& e) {
-				std::cerr << "ERROR: " << e.what() << std::endl;
-				gm.flashMessage(std::string("ERROR: ") + e.what());
-		}
+		});
 	}
 
 	writeConfig(gm);
@@ -222,28 +230,33 @@ void jstestLoop() {
 		while (true) {
 			SDL_Event e;
 			while(SDL_PollEvent(&e) == 1) {
+				std::string ret;
 				if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) {
 					return;
 				} else if (e.type == SDL_KEYDOWN) {
-					std::cout << "Keyboard key: " << int(e.key.keysym.scancode) << ", mod: " << int(e.key.keysym.mod) << std::endl;
+					SDL_Scancode key = e.key.keysym.scancode;
+					ret = fmt::format("Keyboard key={}({}), modifier={}.", int(key), key, SDL_Keymod(e.key.keysym.mod));
 				} else if (e.type == SDL_JOYBUTTONDOWN) {
-					std::cout << "JoyID: " << int(e.jbutton.which) << ", button: " << int(e.jbutton.button) << ", state: " << int(e.jbutton.state) << std::endl;
+					ret = fmt::format("Joy ID={}, button={}, state={}.", int(e.jbutton.which), int(e.jbutton.button), int(e.jbutton.state));
 				} else if (e.type == SDL_JOYAXISMOTION) {
 					if ((oldjoy != int(e.jaxis.which)) || (oldaxis != int(e.jaxis.axis)) || (oldvalue != int(e.jaxis.value))) {
-						std::cout << "JoyID: " << int(e.jaxis.which) << ", axis: " << int(e.jaxis.axis) << ", value: " << int(e.jaxis.value) << std::endl;
+						ret = fmt::format("Joy ID={}, axis={}, value={}.", int(e.jaxis.which), int(e.jaxis.axis), int(e.jaxis.value));
 						oldjoy = int(e.jaxis.which);
 						oldaxis = int(e.jaxis.axis);
 						oldvalue = int(e.jaxis.value);
 					}
 				} else if (e.type == SDL_JOYHATMOTION) {
-					std::cout << "JoyID: " << int(e.jhat.which) << ", hat: " << int(e.jhat.hat) << ", value: " << int(e.jhat.value) << std::endl;
+					ret = fmt::format("Joy ID={}, hat={}, value={}.", int(e.jhat.which), int(e.jhat.hat), int(e.jhat.value));
+				}
+				if (!ret.empty()) {
+					std::cout << ret << std::endl;	
 				}
 			}
 			window.blank(); window.swap();
 			std::this_thread::sleep_for(10ms); // Max 100 FPS
 		}
-	} catch (EXCEPTION& e) {
-		std::cerr << "ERROR: " << e.what() << std::endl;
+	} catch (std::exception& e) {
+		SpdLogger::error(LogSystem::CONTROLLERS, "Caught error, exception={}", e.what());
 	}
 	return;
 }
@@ -257,41 +270,103 @@ template <typename Container> void confOverride(Container const& c, std::string 
 
 void outputOptionalFeatureStatus();
 
-static void fatalError(const std::string &msg) {
-	auto errMsg = msg + "\nIf you think this is a bug in Performous, please report it at \n"
-						"  https://github.com/performous/performous/issues";
-	auto title = "FATAL ERROR";
-	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, errMsg.c_str(), nullptr);
-	std::cerr << title << ": " << msg << std::endl;
-	std::clog << "core/error: " << errMsg << std::endl;
+// Fatal error handling: an error popup for users AND a full stack trace for developers.
+//
+// main() deliberately has no top-level try/catch. Catching an exception in main() means the
+// stack has already been unwound by the time we get to handle it: every frame between the
+// throw and main() is destroyed, so a debugger or core dump only shows main() and the
+// original location of the error is lost; all that survives is the e.what() string.
+//
+// Instead, this function is installed with std::set_terminate(). When an exception is thrown
+// and nothing catches it, the C++ runtime calls std::terminate() *at the throw site, without
+// unwinding the stack* (exceptions are two-phase: the runtime first searches for a matching
+// catch, and only unwinds once it has found one). So while this function runs, the frames
+// of the code that threw are still on the stack, underneath this handler. That lets us:
+//   1. get the exception message via std::current_exception() and log it,
+//   2. show the user the usual "FATAL ERROR, please report this" popup, and then
+//   3. call std::abort(). That raises SIGABRT with the original stack still in place, so
+//      gdb stops right there (`bt` shows the throwing function), a core dump has the full
+//      backtrace, and on Windows the crash dump / JIT debugger sees the real crash site.
+//
+// This also covers fatal errors that a try/catch in main() never could: exceptions escaping
+// from other threads (songs loader, backgrounds, webcam, webserver...), exceptions thrown
+// through noexcept functions, and std::terminate() called directly.
+//
+// Exceptions that the game can recover from must still be caught where they happen (see the
+// per-frame catch in mainLoop()). Note that a try/catch in between, even one that rethrows
+// with `throw;`, unwinds the stack up to that point, so this only preserves the stack for
+// exceptions that nothing catches.
+[[noreturn]] static void fatalErrorHandler() {
+	// Guard against recursion (if anything below throws, std::terminate() is called again on
+	// this thread) and against several threads failing at once (the others wait here until
+	// the first one aborts the process, so only one popup is shown).
+	static std::mutex fatalErrorMutex;
+	thread_local bool insideHandler = false;
+	if (insideHandler) std::abort();
+	insideHandler = true;
+	std::lock_guard<std::mutex> lock(fatalErrorMutex);
+
+	// Rethrowing and catching here only handles a copy of the exception inside this handler.
+	// The stack frames of the original throw are left as they are.
+	std::string msg = "std::terminate() was called without an active exception.";
+	if (std::exception_ptr eptr = std::current_exception()) {
+		try {
+			std::rethrow_exception(eptr);
+		} catch (std::exception const& e) {
+			msg = e.what();
+		} catch (...) {
+			msg = "Unknown exception (not derived from std::exception).";
+		}
+	}
+
+	// Log first, and flush, before showing the popup: the popup blocks until the user closes
+	// it, and std::abort() skips destructors (including ~SpdLogger, which would normally flush
+	// the asynchronous logger), so without this the log could miss the very error it is about.
+	if (SpdLogger::initialized()) {
+		SpdLogger::error(LogSystem::LOGGER, "Fatal error, exception={}", msg);
+		SpdLogger::notice(LogSystem::LOGGER, "More details might be available in {}", toUtf8(PathCache::getLogFilename()));
+		// The loggers are asynchronous: flush() only queues a flush request behind the pending
+		// messages, and shutdown() waits for that queue to be processed. Both are needed: the
+		// file sink is a buffered FILE*, which std::abort() will not flush for us.
+		spdlog::default_logger()->flush();
+		spdlog::shutdown();
+	} else {
+		std::cerr << "FATAL ERROR: " << msg << std::endl;
+	}
+
+	auto errorMsg = fmt::format(
+	"{}"
+	"\nIf you think this is a bug in Performous, please report it at \n"
+	"  https://github.com/performous/performous/issues"
+	, msg);
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FATAL ERROR", errorMsg.c_str(), nullptr);
+
+	std::abort(); // Not exit(): abort keeps the stack intact for the debugger / core dump.
 }
 
-int main(int argc, char** argv) try {
-	Platform::setupPlatform();
+int main(int argc, char** argv) {
+	// Installed first so that it covers everything below. See fatalErrorHandler() for why we
+	// use this instead of wrapping main() in a try/catch.
+	std::set_terminate(fatalErrorHandler);
 	std::srand(static_cast<unsigned>(std::time(nullptr)));
 	// Parse commandline options
 	std::vector<std::string> devices;
 	std::vector<std::string> songdirs;
 	namespace po = boost::program_options;
-	po::options_description opt1("Generic options");
+	po::options_description opt1("Generic options", 160, 80);
 	std::string songlist;
-
-	std::string loglevel;
-#ifndef NDEBUG
-	loglevel = "debug";
-#elif (BOOST_OS_MACOS)
-	loglevel = "debug";
-#endif
+	std::string logLevel;
 	opt1.add_options()
-	  ("help,h", "you are viewing it")
-	  ("log,l", po::value<std::string>(&loglevel), "subsystem name or minimum level to log")
-	  ("version,v", "display version number")
-	  ("songlist", po::value<std::string>(&songlist), "save a list of songs in the specified folder");
-	po::options_description opt2("Configuration options");
+	  ("help,h", "Print this message.")
+	  ("?,?", "Print this message.")
+	  ("log,l", po::value<std::string>(&logLevel)->value_name("<level>"), "Minimum level to log to console. Possible values are: trace, debug, info, notice, warn, error and off. Default is 'notice'. Unless 'trace' is specified, the logfile will always be set to 'debug'.")
+	  ("version,v", "Display version number")
+	  ("songlist", po::value<std::string>(&songlist)->value_name("<path>"), "Save a list of songs in the specified folder");
+	po::options_description opt2("Configuration options", 160, 80);
 	opt2.add_options()
-	  ("audio", po::value<std::vector<std::string> >(&devices)->composing(), "specify an audio device to use")
-	  ("audiohelp", "print audio related information")
-	  ("jstest", "utility to get joystick button mappings");
+	  ("audio", po::value<std::vector<std::string> >(&devices)->value_name("<device>")->composing(), "Specify a string to match audio devices to use; see audiohelp for details.")
+	  ("audiohelp", "Print audio related information")
+	  ("jstest", "Utility to get joystick button mappings");
 	po::options_description opt3("Hidden options");
 	opt3.add_options()
 	  ("songdir", po::value<std::vector<std::string> >(&songdirs)->composing(), "");
@@ -306,30 +381,50 @@ int main(int argc, char** argv) try {
 		po::options_description allopts(cmdline);
 		allopts.add(opt3);
 		po::store(po::command_line_parser(argc, argv).options(allopts).positional(p).run(), vm);
-	} catch (EXCEPTION& e) {
-		std::cerr << cmdline << std::endl;
-		std::cerr << "ERROR: " << e.what() << std::endl;
+	}	
+	catch (boost::program_options::unknown_option const& e) {
+		std::cerr << e.what() << '\n' << std::endl;
+		std::cout << cmdline << "\n  Any arguments without a switch are interpreted as song folders.\n" << std::endl;
+		return EXIT_SUCCESS;
+	}
+	catch (std::exception& e) {
+		std::cerr << "Error parsing program options. Exception=" << e.what() << std::endl;
 		return EXIT_FAILURE;
 	}
 	po::notify(vm);
-
+	auto levelString = UnicodeUtil::toUpper(logLevel);
+	auto levelEnum = spdlog::level::from_str(levelString);
+	
+	if (levelString != "OFF" && levelEnum == spdlog::level::off) {
+		// spdlog::level::off is the default fallback for level::from_str, so only take that value into account if it was explicitly requested.
+		levelEnum = spdlog::level::warn; // The default warn is our notice.
+	}	
 	if (vm.count("version")) {
 		std::cout << PACKAGE " " VERSION << std::endl;
 		return EXIT_SUCCESS;
 	}
-	if (vm.count("help")) {
-		std::cout << cmdline << "  any arguments without a switch are interpreted as song folders.\n" << std::endl;
+	if (vm.count("help") || vm.count("?")) {
+		std::cout << cmdline << "\n  Any arguments without a switch are interpreted as song folders.\n" << std::endl;
 		return EXIT_SUCCESS;
 	}
-
-	Logger logger(loglevel);
-
+	PathCache::pathBootstrap();
+#if (BOOST_OS_WINDOWS)
+	// Before the logger: this sets up the console and Platform::stderr_fd, which the logger's stderr capture
+	// redirects. The other way around the capture takes the wrong descriptor and the program never exits.
+	Platform platform;
+	SpdLogger spdLogger(levelEnum);
+#else
+	SpdLogger spdLogger(levelEnum);
+	Platform platform;  // After the logger: its constructor logs (on macOS)
+#endif
+	// No try/catch here on purpose: uncaught exceptions go to fatalErrorHandler().
 	outputOptionalFeatureStatus();
 
 	readConfig();
+	SpdLogger::toggleProfilerLogger();
 
 	if (vm.count("audiohelp")) {
-		std::clog << "core/notice: Starting audio subsystem for audiohelp (errors printed on console may be ignored)." << std::endl;
+		SpdLogger::notice(LogSystem::LOGGER, "Starting the audio subsystem for audiohelp (errors printed on console may be ignored).");
 		Audio audio;
 		// Print the devices
 		std::cout << portaudio::AudioBackends().dump();
@@ -344,27 +439,37 @@ int main(int argc, char** argv) try {
 	// Override XML config for options that were specified from commandline or performous.conf
 	confOverride(songdirs, "paths/songs");
 	confOverride(devices, "audio/devices");
-	getPaths(); // Initialize paths before other threads start
+	PathCache::getPaths(); // Initialize paths before other threads start
 	if (vm.count("jstest")) { // Joystick test program
-		std::clog << "core/notice: Starting jstest input test utility." << std::endl;
-		std::cout << std::endl << "Joystick utility - Touch your joystick to see buttons here" << std::endl
-		<< "Hit ESC (window focused) to quit" << std::endl << std::endl;
+		SpdLogger::info(LogSystem::CONTROLLERS, 
+			"Starting jstest input test utility.\n"
+			"Joystick utility - Touch your joystick to see buttons here\n"
+			"Hit ESC (window focused) to quit"
+		);
 		jstestLoop();
+		SpdLogger::info(LogSystem::LOGGER, "Exiting normally.");
 		return EXIT_SUCCESS;
 	}
 	// Run the game init and main loop
 	mainLoop(songlist);
-
+	SpdLogger::info(LogSystem::LOGGER, "Exiting normally.");
 	return EXIT_SUCCESS; // Do not remove. SDL_Main (which this function is called on some platforms) needs return statement.
-} catch (EXCEPTION& e) {
-	fatalError(e.what());
-	return EXIT_FAILURE;
 }
 
 void outputOptionalFeatureStatus() {
-	std::clog << "core/notice: " PACKAGE " " VERSION " starting..."
-	  << "\n  Internationalization: " << ("Enabled")
-	  << "\n  MIDI Hardware I/O:    " << (input::Hardware::midiEnabled() ? "Enabled" : "Disabled")
-	  << "\n  Webcam support:       " << (Webcam::enabled() ? "Enabled" : "Disabled")
-	  << std::endl;
+	SpdLogger::notice(LogSystem::LOGGER,
+		fmt::runtime(
+			"{0} {1} starting...\n"
+			"{5}Internationalization:     Enabled.\n"
+			"{5}MIDI Hardware I/O:        {2}.\n"
+			"{5}Webcam support:           {3}.\n"
+			"{5}Webserver support:        {4}.\n"
+		),
+		PACKAGE,
+		VERSION,
+		input::Hardware::midiEnabled() ? "Enabled" : "Disabled",
+		Webcam::enabled() ? "Enabled" : "Disabled",
+		WebServer::enabled() ? "Enabled" : "Disabled",
+		SpdLogger::newLineDec
+	);
 }

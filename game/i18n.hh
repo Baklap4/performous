@@ -1,14 +1,19 @@
 #pragma once
 
-#include <boost/locale.hpp>
+#include <boost/locale/generator.hpp>
+#include <boost/locale/message.hpp>
 #include <unicode/locid.h>
 
 #include <iostream>
 #include <string>
+#include <utility>
 #include <map>
 #include <memory>
+#include <vector>
 
 #define _(x) boost::locale::translate(x).str()
+/// Translate with plural forms: singular, plural, and the count that picks between them
+#define _n(singular, plural, n) boost::locale::translate(singular, plural, n).str()
 #define translate_noop(x) x
 
 class TranslationEngine {

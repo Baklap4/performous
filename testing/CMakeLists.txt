@@ -1,36 +1,104 @@
-cmake_minimum_required(VERSION 3.15)
 include(GoogleTest)
 
 set(SOURCE_FILES
 	"analyzertest.cc"
+	"analyzervoicetest.cc"
+	"asssongparsertest.cc"
+	"attachedpicturetest.cc"
 	"colortest.cc"
 	"configitemtest.cc"
+	"configurationtest.cc"
+	"covercroptest.cc"
 	"cycletest.cc"
+	"danceenginetest.cc"
+	"databasetest.cc"
 	"fixednotegraphscalertest.cc"
+	"fstest.cc"
+	"gamerecordertest.cc"
+	"gamereplay.cc"
+	"gamereplaytest.cc"
+	"guitarenginetest.cc"
+	"hiscoretest.cc"
+	"keychangertest.cc"
 	"microphones_test.cc"
+	"midifiletest.cc"
+	"midiparsertest.cc"
+	"notepowertest.cc"
+	"notestarstest.cc"
 	"notegraphscalerfactorytest.cc"
+	"playerstest.cc"
+	"playlistlinktest.cc"
+	"playlisttest.cc"
+	"previewbeatstest.cc"
+	"singsessionsetuptest.cc"
+	"songparserfactorytest.cc"
+	"smsongparsertest.cc"
+	"songcachetest.cc"
+	"songitemstest.cc"
+	"txtsongparsertest.cc"
+	"relativedatetest.cc"
 	"ringbuffertest.cc"
 	"utiltest.cc"
+	"vocalenginetest.cc"
+	"xmlsongparsertest.cc"
+	"imagetypetest.cc"
+	"texturejobqueuetest.cc"
 
 	"main.cc"
 	"printer.cc"
+	"stubs.cc"
 )
 set(GAME_SOURCES
 	"../game/analyzer.cc"
+	"../game/attachedpicture.cc"
 	"../game/color.cc"
 	"../game/configitem.cc"
+	"../game/configuration.cc"
+	"../game/covercrop.cc"
+	"../game/danceengine.cc"
+	"../game/database.cc"
 	"../game/dynamicnotegraphscaler.cc"
 	"../game/execname.cc"
 	"../game/fixednotegraphscaler.cc"
 	"../game/fs.cc"
+	"../game/gamerecorder.cc"
+	"../game/guitarengine.cc"
+	"../game/hiscore.cc"
+	"../game/image.cc"
+	"../game/keychanger.cc"
+	"../game/libxml++-impl.cc"
 	"../game/log.cc"
 	"../game/microphones.cc"
 	"../game/musicalscale.cc"
 	"../game/notes.cc"
 	"../game/notegraphscalerfactory.cc"
 	"../game/platform.cc"
+	"../game/players.cc"
+	"../game/playlist.cc"
+	"../game/playlistlink.cc"
+	"../game/previewbeats.cc"
+	"../game/singsessionsetup.cc"
+	"../game/relative_date.cc"
 	"../game/tone.cc"
 	"../game/util.cc"
+	"../game/vocalengine.cc"
+
+	"../game/i18n.cc"
+	"../game/midifile.cc"
+	"../game/midiparser.cc"
+	"../game/json.cc"
+	"../game/song.cc"
+	"../game/songcache.cc"
+	"../game/songitems.cc"
+	"../game/songparser-ass.cc"
+	"../game/songparser-ini.cc"
+	"../game/songparser-sm.cc"
+	"../game/songparser-sora.cc"
+	"../game/songparser-txt.cc"
+	"../game/songparser-xml.cc"
+	"../game/songparserfactory.cc"
+	"../game/songparserutil.cc"
+	"../game/unicode.cc"
 )
 
 set(GTEST_REQUIRED "")
@@ -45,37 +113,46 @@ if(GTest_FOUND)
 	message(STATUS "Testing enabled: Building test host")
 
 	set(SOURCES ${SOURCE_FILES} ${HEADER_FILES} ${GAME_SOURCES})
-	
+
 	add_executable(performous_test ${SOURCES})
+	target_compile_definitions(performous_test PRIVATE REPLAY_DIR="${CMAKE_CURRENT_SOURCE_DIR}/replays")
 
-	find_package(Boost 1.55 REQUIRED COMPONENTS program_options iostreams system locale)
-	target_link_libraries(performous_test PRIVATE ${Boost_LIBRARIES})
+	find_package(Boost 1.70 CONFIG REQUIRED COMPONENTS program_options iostreams locale)
+	target_link_libraries(performous_test PRIVATE Boost::boost Boost::iostreams Boost::program_options Boost::locale)
 
-	find_package(fmt REQUIRED CONFIG)
-
+	find_package(fmt 8.1 REQUIRED CONFIG)
 	target_link_libraries(performous_test PRIVATE fmt::fmt)
+
+	# CppRESTSDK and their godforsaken U macro.
+	if(fmt_VERSION VERSION_GREATER_EQUAL 9.0.0)
+		target_compile_definitions(performous_test PRIVATE -D_TURN_OFF_PLATFORM_STRING)
+	endif()
 
 	find_package(ICU 65 REQUIRED uc data i18n io)
 	target_link_libraries(performous_test PRIVATE ICU::uc ICU::data ICU::i18n ICU::io)
 
-	if(${CMAKE_VERSION} VERSION_GREATER_EQUAL 3.20)
-		target_link_libraries(performous_test PRIVATE GTest::gtest GTest::gtest_main GTest::gmock)
-	else()
-		if(NOT TARGET GTest::gmock)
-			find_package(GMock MODULE REQUIRED)
-			add_library(GTest::gmock ALIAS GMock)
-		endif()
-		target_link_libraries(performous_test PRIVATE GTest::GTest GTest::Main GTest::gmock)
-	endif()
+	find_package(LibXML++ REQUIRED)
+	target_include_directories(performous_test SYSTEM PRIVATE ${LibXML++_INCLUDE_DIRS})
+	target_link_libraries(performous_test PRIVATE ${LibXML++_LIBRARIES})
+
+	target_link_libraries(performous_test PRIVATE ced) # Found or built by game/CMakeLists.txt
+
+	find_package(Spdlog REQUIRED MODULE)
+
+	target_link_libraries(performous_test PRIVATE GTest::gtest GTest::gtest_main GTest::gmock)
+
+	target_compile_definitions(performous_test PRIVATE $<IF:$<NOT:$<BOOL:${SPDLOG_FMT_EXTERNAL_HO}>>,SPDLOG_FMT_EXTERNAL,SPDLOG_FMT_EXTERNAL_HO> FMT_USE_CONSTEXPR)
+	target_link_libraries(performous_test PRIVATE $<IF:$<NOT:$<BOOL:${SPDLOG_FMT_EXTERNAL_HO}>>,fmt::fmt,fmt::fmt-header-only> spdlog::spdlog_header_only)
 
 	target_include_directories(performous_test PRIVATE ".." "../game" "${Performous_BINARY_DIR}/game")
 
-	if(WIN32 AND MSVC)
-#		target_compile_options(performous_test PUBLIC /WX)
-	else()
-		target_compile_options(performous_test PUBLIC -Werror)
+	if(PERFORMOUS_WERROR)
+		target_compile_options(performous_test PUBLIC ${PERFORMOUS_WERROR_FLAG})
+		if(fmt_VERSION VERSION_LESS 10)
+			target_compile_options(performous_test PUBLIC ${PERFORMOUS_FMT_FALSE_WARNINGS})
+		endif()
 	endif()
-	
+
 	find_package(SDL2 REQUIRED)
 	if (TARGET SDL2::SDL2)
 		target_link_libraries(performous_test PRIVATE SDL2::SDL2)
@@ -90,6 +167,19 @@ if(GTest_FOUND)
 	endif()
 
 	gtest_discover_tests(performous_test PROPERTIES TEST_DISCOVERY_TIMEOUT 30)
+
+	# Image formats, and the libraries whose headers configuration.cc includes through audio.hh and game.hh
+	foreach(lib PangoCairo LibRSVG ZLIB JPEG PNG WebP AVFormat LibEpoxy PortAudio GLM)
+		find_package(${lib} ${${lib}_REQUIRED_VERSION} REQUIRED)
+		message(STATUS "${lib} includes: ${${lib}_INCLUDE_DIRS}")
+		target_include_directories(performous_test SYSTEM PRIVATE ${${lib}_INCLUDE_DIRS})
+		target_link_libraries(performous_test PRIVATE ${${lib}_LIBRARIES})
+	endforeach(lib)
+	target_link_libraries(performous_test PRIVATE aubio) # Found or built by game/CMakeLists.txt
+	if(WIN32)
+		target_compile_definitions(performous_test PRIVATE EPOXY_SHARED)
+	endif()
+
 
 else()
 	message(STATUS "Testing disabled: Package gtest missing")

@@ -4,33 +4,39 @@
  * @file portaudio.hpp OOP / RAII wrappers & utilities for PortAudio library.
  */
 
-#include "../unicode.hh"
+#include "../log.hh"
 #include "../platform.hh"
+#include "../unicode.hh"
+
+#include <fmt/format.h>
 #include <portaudio.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <future>
 #include <iostream>
-#include <regex>
+#include <list>
 #include <set>
 #include <stdexcept>
+#include <vector>
 
 #define PORTAUDIO_CHECKED(func, args) portaudio::internal::check(func args, #func)
+
+namespace portaudio {
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
-const PaHostApiTypeId V1337 = PaHostApiTypeId(1337);
+	inline const PaHostApiTypeId AutoBackendType = PaHostApiTypeId(1337);
 #pragma GCC diagnostic pop
 #else
 #pragma warning(push)
-#pragma warning(disable: C4244)
-const PaHostApiTypeId V1337 = PaHostApiTypeId(1337);
+#pragma warning(disable: 4244)  // C4244  "possible loss of data"
+	inline const PaHostApiTypeId AutoBackendType = PaHostApiTypeId(1337);
 #pragma warning(pop)
 #endif
 
-namespace portaudio {
 	class Error: public std::runtime_error {
 	public:
 		Error(PaError code_, char const* func_):
@@ -45,6 +51,12 @@ namespace portaudio {
 		char const* m_func;
 	};
 
+	/// The only purpose of this is throwing a _different_ error so we can report it as less severe to the user.
+	class DeviceNotFoundError : public std::runtime_error {
+		public:
+			DeviceNotFoundError(std::string const& str) : std::runtime_error(str) {}
+	}; 
+
 	namespace internal {
 		void inline check(PaError code, char const* func) { if (code != paNoError) throw Error(code, func); }
 	}
@@ -52,13 +64,12 @@ namespace portaudio {
 	struct DeviceInfo {
 		DeviceInfo(int id, std::string n = std::string(), int i = 0, int o = 0, int index = 0): name(n), flex(n), idx(id), in(i), out(o), index(index) {}
 		std::string desc() const {
-			std::ostringstream oss;
-			oss << name << " (";
-			if (in) oss << in << " in";
-			if (in && out) oss << ", ";
-			if (out) oss << out << " out";
-			oss << ")";
-			return oss.str();
+			std::string desc;
+			fmt::format_to(std::back_inserter(desc), "{} (", name);
+			if (in > 0) fmt::format_to(std::back_inserter(desc), "{} in", in);
+			if (in > 0 && out > 0) desc.append(", ");
+			if (out > 0) fmt::format_to(std::back_inserter(desc), "{} out", out);
+			return desc.append(")");
 		}
 		std::string name;  ///< Full device name in UTF-8
 		std::string flex;  ///< Modified name that is less specific but still unique (allow device numbers to change)
@@ -69,59 +80,18 @@ namespace portaudio {
 	typedef std::vector<DeviceInfo> DeviceInfos;
 	struct AudioDevices {
 		static int count() { return Pa_GetDeviceCount(); }
-		static const PaHostApiTypeId AutoBackendType {V1337};
 		static PaHostApiTypeId defaultBackEnd() {
 			return PaHostApiTypeId(Platform::defaultBackEnd());
 		}
 		/// Constructor gets the PA devices into a vector
-		AudioDevices(PaHostApiTypeId backend = AutoBackendType) {
-			PaHostApiIndex backendIndex = Pa_HostApiTypeIdToHostApiIndex((backend == AutoBackendType ? defaultBackEnd() : backend));
-			if (backendIndex == paHostApiNotFound) backendIndex = Pa_HostApiTypeIdToHostApiIndex(defaultBackEnd());
-			for (int i = 0, end = Pa_GetHostApiInfo(backendIndex)->deviceCount; i != end; ++i) {
-				PaDeviceInfo const* info = Pa_GetDeviceInfo(Pa_HostApiDeviceIndexToDeviceIndex(backendIndex, i));
-				if (!info) continue;
-				std::string name = UnicodeUtil::convertToUTF8(info->name);
-				/// Omit some useless legacy devices of PortAudio/ALSA from our list
-				for (auto const& dev: { "front", "surround40", "surround41", "surround50", "surround51", "surround71", "iec958", "spdif", "dmix" }) {
-					if (name.find(dev) != std::string::npos) name.clear();
-				}
-				if (name.empty()) continue;  // No acceptable device found
-				// Verify that the name is unique (haven't seen duplicate names occur though)
-				std::string n = name;
-				while (true) {
-					int num = 1;
-					for (auto& dev: devices) if (dev.name == n) goto rename;
-					break;
-				rename:
-					std::ostringstream oss;
-					oss << name << " #" << ++num;
-					n = oss.str();
-				};
-				devices.push_back(DeviceInfo(i, name, info->maxInputChannels, info->maxOutputChannels, Pa_HostApiDeviceIndexToDeviceIndex(backendIndex, i)));
-			}
-			for (auto& dev: devices) {
-				// Array of regex - replacement pairs
-				static char const* const replacements[][2] = {
-					{ "\\(hw:\\d+,", "(hw:," },  // Remove ALSA device numbers
-					{ " \\(.*\\)", "" },  // Remove the parenthesis part entirely
-				};
-				for (auto const& rep: replacements) {
-					std::string flex = std::regex_replace(dev.flex, std::regex(rep[0]), rep[1]);
-					if (flex == dev.flex) continue;  // Nothing changed
-					// Verify that flex doesn't find any wrong devices
-					bool fail = false;
-					try {
-						if (find(flex, false, 0).idx != dev.idx) fail = true;
-					} catch (...) {}  // Failure to find anything is success
-					if (!fail) dev.flex = flex;
-				}
-			}
-		}
+		AudioDevices(PaHostApiTypeId backend = portaudio::AutoBackendType);
 		/// Get a printable dump of the devices
 		std::string dump() const {
-			std::ostringstream oss;
-			for (auto const& d: devices) { oss << "    #" << d.idx << " " << d.desc() << std::endl; }
-			return oss.str();
+			std::string dump;
+			for (auto const& d: devices) {
+				fmt::format_to(std::back_inserter(dump), "      {}#{}: {}\n", SpdLogger::newLineDec, d.idx, d.desc()); // 6 extra spaces, so it looks like a tree.
+			}
+			return dump;
 		}
 		DeviceInfo const& find(std::string const& name, bool output, int num) {
 			if (name.empty()) { return findByChannels(output, num); }
@@ -136,14 +106,14 @@ namespace portaudio {
 				if (dev.name.find(name) != std::string::npos) { return dev; }
 				if (dev.flex.find(name) != std::string::npos) { return dev; }
 			}
-			throw std::runtime_error("No such device.");
+			throw DeviceNotFoundError{"No such device."};
 		}
 		DeviceInfo const& findByChannels(bool output, int num) {
 			for (auto const& dev: devices) {
 				int reqChannels = output ? dev.out : dev.in;
 				if (reqChannels >= num) { return dev;  }
 			}
-			throw std::runtime_error("No such device.");
+			throw DeviceNotFoundError{"No such device."};
 		}
 		DeviceInfos devices;
 	};
@@ -155,10 +125,8 @@ namespace portaudio {
 		PaHostApiTypeId type;
 		int devices;
 		std::string desc () const {
-		std::ostringstream oss;
-		oss << "  #" << idx << ": " << name << " (" << devices << " devices):" << std::endl;
-		oss << portaudio::AudioDevices(type).dump();
-		return oss.str();
+			std::string desc{fmt::format("#{}: {} ({} devices):\n", idx, name, devices)};
+			return desc.append(portaudio::AudioDevices(type).dump());
 		}
 	};
 
@@ -196,11 +164,13 @@ namespace portaudio {
 		BackendInfos backends;
 
 		std::string dump() const {
-		std::ostringstream oss;
-		oss << "audio/info: PortAudio backends:" << std::endl;
-		for (auto const& b: backends) { oss << b.desc() << std::endl; }
-			return oss.str();
+			std::string dump{"PortAudio backends:\n"};
+			for (auto const& b: backends) {
+				fmt::format_to(std::back_inserter(dump), "{}{}", SpdLogger::newLineDec, b.desc());  // 13 spaces to account for the log timestamp plus the ::: separator.
+			}
+			return dump;
 		}
+
 		std::list<std::string> getBackends() {
 			std::set<std::string> bends;
 			for (auto const& temp: backends) {
@@ -238,7 +208,9 @@ namespace portaudio {
 	class Stream {
 		static void shutdownPaStream(PaStream *s) {
 			try { PORTAUDIO_CHECKED(Pa_CloseStream, (s)); }
-			catch(const std::exception &e) { std::cerr << "Failed to close stream " << s << " " << e.what() << '\n'; }
+			catch(const std::exception &e) {
+				SpdLogger::error(LogSystem::AUDIO, "Stream id={} failed to close. Exception={}", fmt::ptr(s), e.what());
+			}
 		}
 
 		std::unique_ptr<PaStream, decltype(&shutdownPaStream)> m_handle{nullptr, &shutdownPaStream};
