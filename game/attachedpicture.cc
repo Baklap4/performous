@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -17,11 +18,22 @@ namespace {
 	void closeInput(AVFormatContext* context) { avformat_close_input(&context); }
 	using Context = std::unique_ptr<AVFormatContext, decltype(&closeInput)>;
 
+	/// An MP3 file that starts with an ID3 tag, which holds the picture
+	bool isTaggedMp3(fs::path const& file) {
+		if (toLower(file.extension().string()) != ".mp3") return false;
+		char start[3] = {};
+		std::ifstream(file, std::ios::binary).read(start, sizeof(start));
+		return std::string(start, sizeof(start)) == "ID3";
+	}
+
 	/// Null if the file can't be opened
 	Context open(fs::path const& file) {
 		av_log_set_level(AV_LOG_ERROR);
 		AVFormatContext* context = nullptr;
-		if (avformat_open_input(&context, file.string().c_str(), nullptr, nullptr) < 0) context = nullptr;
+		// To detect the format, FFmpeg reads past the whole tag, picture included. Naming it is many times faster, which
+		// counts when loading thousands of songs.
+		auto* const format = isTaggedMp3(file) ? av_find_input_format("mp3") : nullptr;
+		if (avformat_open_input(&context, file.string().c_str(), format, nullptr) < 0) context = nullptr;
 		return Context(context, closeInput);
 	}
 
