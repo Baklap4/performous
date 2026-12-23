@@ -594,10 +594,9 @@ void AssSongParser::assParse(Song& song) {
 				}
 
                 std::vector<Syllable> syllables;
-                size_t pos = 0;
 
                 std::regex overrideBlock(R"(\{([^}]*)\})");
-                std::smatch match;
+                std::smatch block;
 
                 size_t searchPos = 0;
                 int pendingDuration = 0;
@@ -606,10 +605,10 @@ void AssSongParser::assParse(Song& song) {
                 auto end = text.cend();
                 int count = 0;
 
-                while (std::regex_search(begin, end, match, overrideBlock)) {
-                    size_t blockStart = match.position(0) + (begin - text.cbegin());
-                    size_t blockEnd = blockStart + match.length(0);
-                    std::string blockContent = match[1].str();
+                while (std::regex_search(begin, end, block, overrideBlock)) {
+                    size_t blockStart = block.position(0) + (begin - text.cbegin());
+                    size_t blockEnd = blockStart + block.length(0);
+                    std::string blockContent = block[1].str();
 
                     // Find all \k tags inside the override block and sum them
                     std::regex kTag(R"(\\k[fko]?(\d+))");
@@ -696,7 +695,7 @@ void AssSongParser::assParse(Song& song) {
 
                 // Process syllables and generate notes
                 for (const auto& s : syllables) {
-                    int convertedDuration = (s.duration / 100.0 * beatsPerSecond); // Convert centiseconds to beats
+                    int convertedDuration = static_cast<int>(s.duration / 100.0 * beatsPerSecond); // Convert centiseconds to beats
 
                     int tweakedDuration = convertedDuration > 1 ? convertedDuration - 1 : convertedDuration;
                     if (s.isBeginOfLine)
