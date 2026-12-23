@@ -233,7 +233,8 @@ void RequestHandler::handleGetCurrentPlaylist(const httplib::Request&, httplib::
 		songObject["HasError"] = song->loadStatus == Song::LoadStatus::PARSERERROR;
 		songObject["ProvidedBy"] = song->providedBy;
 		songObject["Comment"] = song->comment;
-		songObject["Tags"] = song->tags;
+		songObject["Tags"] = song->allTags();
+		songObject["Genre"] = song->genre;
 		songObject["Year"] = std::to_string(song->year);
 		jsonRoot.push_back(std::move(songObject));
 	}
@@ -370,7 +371,9 @@ nlohmann::json RequestHandler::songToJson(const Song& song, bool includeName) {
 	songObject["HasError"] = song.loadStatus == Song::LoadStatus::PARSERERROR;
 	songObject["ProvidedBy"] = song.providedBy;
 	songObject["Comment"] = song.comment;
-	songObject["Tags"] = song.tags;
+	songObject["Tags"] = song.allTags();
+	songObject["Genre"] = song.genre;
+	songObject["File"] = toUtf8(song.filename);  // Identifies the song when it is added
 	songObject["Year"] = std::to_string(song.year);
 	songObject["SupportsInstrumental"] = song.supportsInstrumental;
 	return songObject;
@@ -404,6 +407,12 @@ std::shared_ptr<Song> RequestHandler::getSongFromJson(const nlohmann::json& doc)
 		if (doc.contains(key) && doc[key].is_string()) return doc[key].get<std::string>();
 		return std::string();
 	};
+	if (const std::string file = get("File"); !file.empty()) {
+		auto const song = m_songs.find(fromUtf8(file));
+		if (!song) SpdLogger::info(LogSystem::WEBSERVER, "Couldn't find requested song, file={}", file);
+		return song;
+	}
+	// A client that does not send the file: the first song that looks the same
 	const std::string title = get("Title");
 	const std::string artist = get("Artist");
 	const std::string edition = get("Edition");
@@ -421,7 +430,7 @@ std::shared_ptr<Song> RequestHandler::getSongFromJson(const nlohmann::json& doc)
 			m_songs[i]->language == language &&
 			m_songs[i]->creator == creator &&
 			m_songs[i]->providedBy == providedBy &&
-			m_songs[i]->tags == tags &&
+			m_songs[i]->allTags() == tags &&
 			std::to_string(m_songs[i]->year) == year &&
 			m_songs[i]->comment == comment) {
 			SpdLogger::info(LogSystem::WEBSERVER, "Found requested song, {} - {}", m_songs[i]->artist, m_songs[i]->title);

@@ -158,6 +158,17 @@ $(function () {
     }
 
     /*
+        If our song contains a genre show it.
+        Else hide the complete div.
+    */
+    if (songObject.Genre && songObject.Genre.length > 1) {
+        $("#playlist-song-modal-body #modal-genre-div").show();
+        $("#playlist-song-modal-body #modal-genre-value").text(songObject.Genre);
+    } else {
+        $("#playlist-song-modal-body #modal-genre-div").hide();
+    }
+
+    /*
         If our song contains tags show it.
         Else hide the complete div.
     */
@@ -173,7 +184,7 @@ $(function () {
         If our song contains a year show it.
         Else hide the complete div.
     */
-    if (songObject.Tags && songObject.Tags.length > 1) {
+    if (songObject.Year && songObject.Year.length > 1) {
         $("#playlist-song-modal-body #modal-year-div").show();
         $("#playlist-song-modal-body #modal-year-value").text(songObject.Year);
     } else {
