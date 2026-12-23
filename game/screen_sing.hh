@@ -13,6 +13,9 @@
 #include "instrumentgraph.hh"
 #include "instruments.hh"
 #include "singsessionsetup.hh"
+#ifdef USE_QRCODE
+#include "playlistqr.hh"
+#endif
 
 #include <deque>
 
@@ -99,5 +102,8 @@ class ScreenSing: public Screen {
 	bool m_displayAutoPlay = false;
 	bool keyPressed = false;
 	bool m_exitFadingOut = false; ///< Music is fading out before leaving the score window
+#ifdef USE_QRCODE
+	PlaylistQr m_playlistQr;
+#endif
 };
 

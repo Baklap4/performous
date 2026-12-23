@@ -90,6 +90,17 @@ to save the current settings to XML.
 		<short>Playlist screen timeout</short>
 		<long>How long it will take before the next song in the playlist starts automatically.</long>
 	</entry>
+	<entry name="game/event_name" type="string">
+		<short>Event name</short>
+		<long>Shown in the title of the web page that the playlist's QR code opens. May be empty.</long>
+		<stringvalue></stringvalue>
+	</entry>
+	<entry name="game/playlist_qr_url" type="string">
+		<!-- The page must understand the links described in game/playlistlink.hh. -->
+		<short>Playlist QR code page</short>
+		<long>Web page that shows the playlist from the QR code on the singing and playlist screens. No QR code is shown if this is empty.</long>
+		<stringvalue></stringvalue>
+	</entry>
 	<entry name="game/results_timeout" type="uint" value="5">
 		<limits min="5" max="20" step="1" />
 		<short>Song results timeout</short>

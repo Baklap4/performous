@@ -238,8 +238,8 @@ void SvgTxtTheme::draw(Window& window, std::vector<TZoomText>& _text, bool lyric
 	if (m_align == Align::CENTER) position_x -= 0.5f * m_texture_width;
 	if (m_align == Align::RIGHT) position_x -= m_texture_width;
 
-	if ((position_x + m_texture_width > 0.48f)) {
-		m_texture_width = (0.48f - position_x) ;
+	if (position_x + m_texture_width > maxRight) {
+		m_texture_width = maxRight - position_x;
 	}
 	m_texture_height = m_texture_width / texture_ar; // Keep aspect ratio.
 	for (size_t i = 0; i < _text.size(); i++) {

@@ -13,8 +13,8 @@ file(GLOB HEADER_FILES
 	"libda/*.hpp"
 )
 # Added further down only with QR code support (ENABLE_QRCODE)
-list(REMOVE_ITEM SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.cc")
-list(REMOVE_ITEM HEADER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.hh")
+list(REMOVE_ITEM SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.cc" "${CMAKE_CURRENT_SOURCE_DIR}/playlistqr.cc")
+list(REMOVE_ITEM HEADER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/qrcode.hh" "${CMAKE_CURRENT_SOURCE_DIR}/playlistqr.hh")
 
 if(WIN32)
 	# We want to support all these version numbers:
@@ -254,22 +254,13 @@ if(HttpLib_FOUND)
 	add_definitions("-DUSE_WEBSERVER")
 endif()
 
-# QR codes on screen (the webserver's address), with Nayuki's qrcodegen:
+# QR codes on screen (the webserver's address, and the playlist), with Nayuki's qrcodegen:
 #   AUTO: (default) only if qrcodegen is installed; nothing is downloaded.
 #   ON:   required; if it is not installed, a pinned copy is downloaded and SHA-256 verified (FindQrCodeGen.cmake).
 #   OFF:  not built.
 set(ENABLE_QRCODE AUTO CACHE STRING "QR codes on screen")
 set_property(CACHE ENABLE_QRCODE PROPERTY STRINGS AUTO ON OFF)
-# Only the webserver uses QR codes, so they are left out without it, whatever ENABLE_QRCODE says.
-# Anything else that comes to use them belongs in this condition.
-if(HttpLib_FOUND)
-	set(QRCODE_NEEDED TRUE)
-else()
-	set(QRCODE_NEEDED FALSE)
-endif()
-if(NOT QRCODE_NEEDED)
-	set(QrCodeGen_FOUND FALSE)
-elseif(ENABLE_QRCODE STREQUAL "AUTO")
+if(ENABLE_QRCODE STREQUAL "AUTO")
 	set(QRCODEGEN_ALLOW_DOWNLOAD OFF)
 	find_package(QrCodeGen MODULE)
 elseif(ENABLE_QRCODE)
@@ -279,12 +270,10 @@ else()
 	set(QrCodeGen_FOUND FALSE)
 endif()
 if(QrCodeGen_FOUND)
-	target_sources(performous PRIVATE qrcode.cc qrcode.hh)
+	target_sources(performous PRIVATE qrcode.cc qrcode.hh playlistqr.cc playlistqr.hh)
 	target_link_libraries(performous PRIVATE QrCodeGen::QrCodeGen)
 	target_compile_definitions(performous PRIVATE USE_QRCODE)
 	message(STATUS "QR code support: Enabled")
-elseif(NOT QRCODE_NEEDED)
-	message(STATUS "QR code support: Disabled (only the webserver uses it, and that is disabled)")
 else()
 	# NOTICE, not STATUS, so that leaving an optional feature out stands out from the rest of the output
 	if(ENABLE_QRCODE STREQUAL "AUTO")
@@ -296,7 +285,8 @@ else()
 	endif()
 	message(NOTICE
 		"QR code support: Disabled: ${QRCODE_REASON}, so this optional feature is left out.\n"
-		"   The main menu will show the webserver's address as text only, without a QR code to scan.\n"
+		"   The main menu will show the webserver's address as text only, without a QR code to scan,\n"
+		"   and the singing and playlist screens will not show the playlist's QR code.\n"
 		"   ${QRCODE_HINT}")
 endif()
 

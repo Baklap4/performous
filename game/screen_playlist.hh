@@ -12,6 +12,9 @@
 #include "webcam.hh"
 #include "theme.hh"
 #include "configuration.hh"
+#ifdef USE_QRCODE
+#include "playlistqr.hh"
+#endif
 #include <mutex>
 #include <vector>
 #include <unordered_map>
@@ -58,6 +61,7 @@ private:
 	SvgTxtTheme& getTextObject(std::string const& txt);
 	AnimValue m_nextTimer;
 	void draw_menu_options();
+	float maxRight(float y) const;  ///< How far a line of the song list at height y may go to the right
 	bool keyPressed;
 	bool needsUpdate = false;
 	mutable std::mutex m_mutex;
@@ -67,6 +71,9 @@ private:
 	std::unique_ptr<Texture> m_bandCover;
 	std::unique_ptr<Texture> m_danceCover;
 	std::unique_ptr<Webcam> m_cam;
+#ifdef USE_QRCODE
+	PlaylistQr m_playlistQr;
+#endif
 };
 
 

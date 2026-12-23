@@ -43,6 +43,9 @@ void ScreenPlaylist::prepare() {
 }
 
 void ScreenPlaylist::reloadGL() {
+#ifdef USE_QRCODE
+	m_playlistQr.reset();
+#endif
 	theme = std::make_unique<ThemePlaylistScreen>();
 	m_menuTheme = std::make_unique<ThemeInstrumentMenu>();
 	m_singCover = std::make_unique<Texture>(findFile("no_cover.svg"));
@@ -52,6 +55,9 @@ void ScreenPlaylist::reloadGL() {
 }
 
 void ScreenPlaylist::exit() {
+#ifdef USE_QRCODE
+	m_playlistQr.reset();
+#endif
 	overlay_menu.clear();
 	songlist_menu.clear();
 	m_menuTheme.reset();
@@ -117,6 +123,10 @@ void ScreenPlaylist::draw() {
 		getGame().activateScreen("Sing");
 	}
 	if (m_cam && config["graphic/webcam"].b()) m_cam->render();
+#ifdef USE_QRCODE
+	// Once a key was pressed, the next song waits for the user
+	m_playlistQr.draw(window, getGame().getCurrentPlayList(), keyPressed ? config["game/playlist_screen_timeout"].ui() : m_nextTimer.get());
+#endif
 	draw_menu_options();
 	//menu on top of everything
 	if (overlay_menu.isOpen()) {
@@ -241,6 +251,17 @@ void ScreenPlaylist::drawMenu() {
 	overlay_menu.dimensions.stretch(w, h);
 }
 
+float ScreenPlaylist::maxRight(float y) const {
+	constexpr float normal = 0.48f;
+#ifdef USE_QRCODE
+	constexpr float margin = 0.015f;
+	if (auto const qr = m_playlistQr.dimensions()) return y - margin < qr->y2() ? std::min(normal, qr->x1() - margin) : normal;
+#else
+	(void)y;
+#endif
+	return normal;
+}
+
 void ScreenPlaylist::draw_menu_options() {
 	auto& window = getGame().getWindow();
 	// Variables used for positioning and other stuff
@@ -269,6 +290,7 @@ void ScreenPlaylist::draw_menu_options() {
 			{
 				ColorTrans textColor(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
 				theme->option_selected.dimensions.left(x).center(start_y + static_cast<float>(ii)*0.049f);
+				theme->option_selected.maxRight = maxRight(start_y + static_cast<float>(ii)*0.049f);
 				theme->option_selected.draw(window, opt.getName());
 			}
 			wcounter = std::max(wcounter, theme->option_selected.w() + 2.0f * sel_margin); // Calculate the widest entry
@@ -285,6 +307,7 @@ void ScreenPlaylist::draw_menu_options() {
 			SvgTxtTheme& txt = getTextObject(title);
 			ColorTrans textColor(window, Color::alpha(opt.isActive() ? 1.0f : 0.5f));
 			txt.dimensions.left(x).center(start_y + static_cast<float>(ii)*0.05f);
+			txt.maxRight = maxRight(start_y + static_cast<float>(ii)*0.05f);
 			txt.draw(window, title);
 			wcounter = std::max(wcounter, txt.w() + 2.0f * sel_margin); // Calculate the widest entry
 		}

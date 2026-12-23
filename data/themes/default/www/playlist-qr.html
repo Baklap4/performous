@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- The playlist's QR code as large as the window, for an extra monitor. -->
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Performous - Playlist QR code</title>
+	<style>
+		html, body { height: 100%; margin: 0; }
+		body { display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; color: #000; font: 4vmin sans-serif; text-align: center; }
+		h1 { margin: 2vmin; font-size: 5vmin; }
+		img { width: 86vmin; height: 86vmin; }
+		[hidden] { display: none; }
+	</style>
+</head>
+<body>
+	<h1 id="text">Scan for the playlist</h1>
+	<img id="code" alt="QR code with the playlist" hidden>
+	<script>
+		const text = document.getElementById("text");
+		const code = document.getElementById("code");
+		let shown = "";
+
+		async function refresh() {
+			let svg = "";
+			let message = "Performous does not answer";
+			try {
+				const answer = await fetch("/api/playlistQr.svg", { cache: "no-store", signal: AbortSignal.timeout(5000) });
+				if (answer.ok) {
+					svg = await answer.text();
+					message = svg ? "Scan for the playlist" : "The QR code appears when singing starts";
+				}
+			} catch (error) {
+				// Performous is closed or starting; try again
+			}
+			text.textContent = message;
+			code.hidden = !svg;
+			if (svg && svg !== shown) code.src = "data:image/svg+xml," + encodeURIComponent(svg);
+			shown = svg;
+			setTimeout(refresh, 2000);
+		}
+		refresh();
+	</script>
+</body>
+</html>

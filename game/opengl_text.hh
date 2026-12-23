@@ -150,6 +150,8 @@ public:
 	enum class Align { A_ASIS, LEFT, CENTER, RIGHT };
 	/// dimensions, what else
 	Dimensions dimensions;
+	/// text that would pass this x coordinate is drawn smaller
+	float maxRight = 0.48f;
 
 	SvgTxtTheme(fs::path const& themeFile, float factor = 1.0f);
 	/// draws text with alpha

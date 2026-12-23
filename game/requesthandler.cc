@@ -6,6 +6,9 @@
 #include "fs.hh"
 #include "image.hh"
 #include "log.hh"
+#ifdef USE_QRCODE
+#include "playlistqr.hh"
+#endif
 #include "screen_playlist.hh"
 #include "unicode.hh"
 
@@ -83,6 +86,17 @@ void RequestHandler::setupRoutes() {
 
 	m_server->Get("/api/getplaylistTimeout", [this](const httplib::Request& req, httplib::Response& res) {
 		handlePlaylistTimeout(req, res);
+	});
+
+	// The playlist's QR code (as on the singing and playlist screens), for playlist-qr.html. 204 if there is none now.
+	m_server->Get("/api/playlistQr.svg", [](const httplib::Request&, httplib::Response& res) {
+		res.set_header("Cache-Control", "no-store");
+		std::string link;
+#ifdef USE_QRCODE
+		link = PlaylistQr::currentLink();
+		if (!link.empty()) res.set_content(qrCodeSvg(link), "image/svg+xml");
+#endif
+		if (link.empty()) res.status = 204;
 	});
 
 	m_server->Post("/api/add", [this](const httplib::Request& req, httplib::Response& res) {

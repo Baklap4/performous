@@ -179,6 +179,9 @@ void ScreenSing::createPauseMenu() {
 }
 
 void ScreenSing::reloadGL() {
+#ifdef USE_QRCODE
+	m_playlistQr.reset();
+#endif
 	// Load UI graphics
 	theme = std::make_shared<ThemeSing>();
 	m_menuTheme = std::make_unique<ThemeInstrumentMenu>();
@@ -193,6 +196,9 @@ void ScreenSing::reloadGL() {
 
 void ScreenSing::exit() {
 	getGame().controllers.enableEvents(false);
+#ifdef USE_QRCODE
+	m_playlistQr.reset();
+#endif
 	m_engine.reset();
 	m_score_window.reset();
 	m_menu.clear();
@@ -669,6 +675,10 @@ void ScreenSing::draw() {
 
 		theme->timer.draw(window, statustxt);
 	}
+
+#ifdef USE_QRCODE
+	m_playlistQr.draw(window, getGame().getCurrentPlayList(), -m_audio.getPosition(), m_song);
+#endif
 
 	if (config["game/karaoke_mode"].ui() && !m_song->hasControllers()) { //guitar track? display the score window anyway!
 		if (!m_audio.isPlaying()) {
