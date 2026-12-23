@@ -53,6 +53,9 @@ namespace SongParserUtil {
 	///   A line that still clashes with its singer's previous line moves to the other singer if that one is free.
 	/// Lines with voice -1 are for both singers.
 	std::vector<SingerTarget> assignSingers(std::vector<SingerLine> const& lines);
+	/// Without a cover file, use the picture inside the song's audio file (if any) as the cover, and also as the
+	/// background if there is no file for that either
+	void useAttachedPicture(Song& song);
 	/// Build the DUET_BOTH track from VOCAL_LEAD and DUET_P2
 	void buildDuetTrack(Song& song);
 	/// Post-process notes after parsing: merge duet tracks, fix overlaps/empty sentences, compute score, add beat markers

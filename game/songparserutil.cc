@@ -1,3 +1,4 @@
+#include "attachedpicture.hh"
 #include "midiparser.hh"
 #include "songparserutil.hh"
 
@@ -166,6 +167,14 @@ namespace SongParserUtil {
 			logFound.insert(0, fmt::format("SongParser, processing song={} - {}({}).\n  {}Autodetected files:", song.artist, song.title, song.filename, SpdLogger::newLineDec));
 			SpdLogger::debug(LogSystem::SONGPARSER, logFound);
 		}
+	}
+
+	void useAttachedPicture(Song& song) {
+		if (!song.cover.empty() && fs::is_regular_file(song.cover)) return;
+		auto const audio = song.music.find(TrackName::BGMUSIC);
+		if (audio == song.music.end() || !isAudioFile(audio->second) || !hasAttachedPicture(audio->second)) return;
+		song.cover = audio->second;
+		if (song.background.empty() || !fs::is_regular_file(song.background)) song.background = audio->second;
 	}
 
 	void vocalsTogether(Song& song) {
@@ -430,6 +439,7 @@ namespace SongParserUtil {
 		if (!headerAlreadyParsed) parseHeader(song);
 		auto t5 = std::chrono::steady_clock::now();
 		if (guess) guessFiles(song);
+		if (!headerAlreadyParsed) useAttachedPicture(song);
 		auto t5End = std::chrono::steady_clock::now();
 
 		if (headerAlreadyParsed) {

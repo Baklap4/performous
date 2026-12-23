@@ -1,5 +1,6 @@
 #include "songparser-ass.hh"
 
+#include "attachedpicture.hh"
 #include "songparserutil.hh"
 #include "json.hh"
 #include "log.hh"
@@ -470,7 +471,8 @@ void AssSongParser::assParseMetadata(Song& song) {
 		song.title += " (Instrumental)";
 	}
     song.music[TrackName::BGMUSIC] = mediaPath;
-    song.video = mediaPath;
+    // An audio file has no video; parseSong() uses the picture inside it, as kara.moe does
+    if (!isAudioFile(mediaPath)) song.video = mediaPath;
     song.language = language;
 	song.creator = creator;
 	song.tags = tags;

@@ -3,9 +3,11 @@ include(GoogleTest)
 set(SOURCE_FILES
 	"analyzertest.cc"
 	"analyzervoicetest.cc"
+	"attachedpicturetest.cc"
 	"colortest.cc"
 	"configitemtest.cc"
 	"configurationtest.cc"
+	"covercroptest.cc"
 	"cycletest.cc"
 	"danceenginetest.cc"
 	"databasetest.cc"
@@ -45,9 +47,11 @@ set(SOURCE_FILES
 )
 set(GAME_SOURCES
 	"../game/analyzer.cc"
+	"../game/attachedpicture.cc"
 	"../game/color.cc"
 	"../game/configitem.cc"
 	"../game/configuration.cc"
+	"../game/covercrop.cc"
 	"../game/danceengine.cc"
 	"../game/database.cc"
 	"../game/dynamicnotegraphscaler.cc"
