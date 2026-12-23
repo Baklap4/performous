@@ -56,6 +56,10 @@ namespace SongParserUtil {
 	/// Without a cover file, use the picture inside the song's audio file (if any) as the cover, and also as the
 	/// background if there is no file for that either
 	void useAttachedPicture(Song& song);
+	/// Add lyric lines without pitch (each the notes of one line, never empty) to a track, in time order and with a line
+	/// break after each. A line that overlaps the next one keeps all its syllables: the next line then shows only when
+	/// this one ends, so its first syllables are not lit. A syllable that only lingers into the next line ends there.
+	void addLyricLines(VocalTrack& track, std::vector<Notes> lines, float tone);
 	/// Build the DUET_BOTH track from VOCAL_LEAD and DUET_P2
 	void buildDuetTrack(Song& song);
 	/// Post-process notes after parsing: merge duet tracks, fix overlaps/empty sentences, compute score, add beat markers

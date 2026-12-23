@@ -3,6 +3,7 @@ include(GoogleTest)
 set(SOURCE_FILES
 	"analyzertest.cc"
 	"analyzervoicetest.cc"
+	"asssongparsertest.cc"
 	"attachedpicturetest.cc"
 	"colortest.cc"
 	"configitemtest.cc"

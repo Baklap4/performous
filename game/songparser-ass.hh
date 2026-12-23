@@ -17,8 +17,6 @@ public:
 private:
 	void assParseMetadata(Song&);
 	void assParse(Song&);
-	void buildFileIndex(fs::path const& directory);
-	bool checkOverlap(VocalTrack const& track, double const& startTimeStr, double const& endTimeStr);
-	double timeToSeconds(std::string const& timeStr);
-	int timeToBeat(double seconds);
+
+	std::string m_content;  ///< The file, as UTF-8
 };

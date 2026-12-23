@@ -18,13 +18,13 @@ namespace SongCache {
 	/// Bump it whenever Song::toCacheJson or Song(json) change, and whenever a parser change alters what it leaves in a
 	/// song's header (e.g. a parser fix): otherwise songs cached by the old code keep their old header.
 	/// Version 1 was the unversioned array that older versions write to songs.json.
-	constexpr int FORMAT_VERSION = 5;
+	constexpr int FORMAT_VERSION = 6;
 
 	/// A file that looked like a song file (e.g. any *.txt) but that the parser rejected: skipped until it changes,
 	/// rather than read and rejected again on every start.
 	struct Failure {
 		std::int64_t mtime = 0;  ///< Of the file, before it was parsed
-		std::int64_t folderMtime = 0;  ///< Of its folder: e.g. an INI song's MIDI file may since have been added
+		std::int64_t folderMtime = 0;  ///< Song::folderTime() of the file: e.g. an INI song's MIDI file may since have been added
 		std::string error;  ///< Why it was rejected, for the log
 		bool isCurrent(fs::path const& file) const;  ///< True if the file and its folder are unchanged since
 		nlohmann::json toJson(fs::path const& file) const;

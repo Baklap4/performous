@@ -42,6 +42,7 @@ Song::Song(nlohmann::json const& song)
 	providedBy = getJsonEntry<std::string>(song, "providedBy").value_or("");
 	comment = getJsonEntry<std::string>(song, "comment").value_or("");
 	genre = getJsonEntry<std::string>(song, "genre").value_or("");
+	otherNames = getJsonEntry<std::string>(song, "otherNames").value_or("");
 	cover = jsonPath(song, "cover");
 	background = jsonPath(song, "background");
 	video = jsonPath(song, "videoFile");
@@ -105,6 +106,7 @@ nlohmann::json Song::toCacheJson() const {
 	putString("providedBy", providedBy);
 	putString("comment", comment);
 	putString("genre", genre);
+	putString("otherNames", otherNames);
 	putPath("cover", cover);
 	putPath("background", background);
 	putPath("videoFile", video);
@@ -139,28 +141,50 @@ nlohmann::json Song::toCacheJson() const {
 
 bool Song::cacheIsCurrent() const {
 	if (mtime == 0 || mtime != lastWriteTime(filename)) return false;  // 0: no time recorded (or no file); always re-parse
-	if (folderMtime != lastWriteTime(path)) return false;  // e.g. the audio, cover or video was added, removed or renamed
+	if (folderMtime != folderTime(filename)) return false;  // e.g. the audio, cover or video was added, removed or renamed
 	return filesMtime == filesTime();  // e.g. an INI song's MIDI file, or audio outside the folder
+}
+
+namespace {
+	/// FNV-1a
+	struct Hash {
+		std::uint64_t value = 14695981039346656037ull;
+		void mix(void const* data, std::size_t size) {
+			for (std::size_t i = 0; i < size; ++i) value = (value ^ static_cast<unsigned char const*>(data)[i]) * 1099511628211ull;
+		}
+	};
+}
+
+std::int64_t Song::folderTime(fs::path const& songFile) {
+	fs::path const folder = songFile.parent_path();
+	if (songFile.extension() != ".ass") return lastWriteTime(folder);
+	// The folders change when an update of the repository replaces files; the .kara.json may also be edited in place
+	fs::path const root = folder.parent_path();
+	fs::path kara = root / "karaokes" / songFile.stem();
+	kara += ".kara.json";
+	Hash hash;
+	for (auto const& path: { folder, root / "karaokes", root / "tags", root / "medias", kara }) {
+		std::int64_t const time = lastWriteTime(path);
+		hash.mix(&time, sizeof time);
+	}
+	return static_cast<std::int64_t>(hash.value);
 }
 
 std::int64_t Song::filesTime() const {
 	std::vector<fs::path const*> files{&cover, &background, &video, &midifilename};
 	for (auto const& [track, file]: music) files.push_back(&file);  // std::map: always in the same order
-	// FNV-1a over each file's name and time (a missing file has time 0)
-	std::uint64_t hash = 14695981039346656037ull;
+	// Over each file's name and time (a missing file has time 0)
+	Hash hash;
 	bool any = false;
-	auto mix = [&hash](void const* data, std::size_t size) {
-		for (std::size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<unsigned char const*>(data)[i]) * 1099511628211ull;
-	};
 	for (fs::path const* file: files) {
 		if (file->empty()) continue;
 		any = true;
 		std::string const name = toUtf8(*file);
 		std::int64_t const time = lastWriteTime(*file);
-		mix(name.data(), name.size());
-		mix(&time, sizeof time);
+		hash.mix(name.data(), name.size());
+		hash.mix(&time, sizeof time);
 	}
-	return any ? static_cast<std::int64_t>(hash) : 0;
+	return any ? static_cast<std::int64_t>(hash.value) : 0;
 }
 
 // These three call sites all follow the same pattern: build a fresh SongParserFactory, ask it for a
@@ -172,7 +196,7 @@ Song::Song(fs::path const& path, fs::path const& filename):
 {
 	// Taken before parsing, so that a file changed during the parse is parsed again next time
 	mtime = lastWriteTime(filename);
-	folderMtime = lastWriteTime(path);
+	folderMtime = folderTime(filename);
 	SongParserFactory().create(*this)->parse(*this);
 	filesMtime = filesTime();  // The files are only known once parsed
 	collateUpdate();
@@ -295,6 +319,11 @@ VocalTrack& Song::getVocalTrack(unsigned idx) {
 
 std::string Song::str() const { return title + "  by  " + artist; }
 
+std::string Song::allTags() const {
+	if (!hasDuet()) return tags;
+	return tags.empty() ? "Duet" : tags + ", Duet";
+}
+
 std::string Song::strFull() const {
 	return fmt::format(
 		"{}\n"
@@ -306,8 +335,9 @@ std::string Song::strFull() const {
 		"{}\n"
 		"{}\n"
 		"{}\n"
+		"{}\n"
 		"{}",
-		title, artist, genre, edition, path, language, tags, year, providedBy, comment
+		title, artist, genre, edition, path, language, allTags(), year, providedBy, comment, otherNames
 	);
 }
 

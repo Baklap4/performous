@@ -242,26 +242,26 @@ namespace SongParserUtil {
 		std::vector<int> count(static_cast<size_t>(voices), 0);
 		for (auto const& l: lines) if (l.voice >= 0) ++count[static_cast<size_t>(l.voice)];
 		std::vector<std::vector<int>> clashes(static_cast<size_t>(voices), std::vector<int>(static_cast<size_t>(voices), 0));
-		for (size_t i = 0; i < lines.size(); ++i) {
-			for (size_t j = i + 1; j < lines.size(); ++j) {
-				int const a = lines[i].voice, b = lines[j].voice;
-				if (a < 0 || b < 0 || a == b || !clash(lines[i], lines[j])) continue;
+		std::vector<size_t> byTime;
+		for (size_t i = 0; i < lines.size(); ++i) if (lines[i].voice >= 0) byTime.push_back(i);
+		std::stable_sort(byTime.begin(), byTime.end(), [&](size_t a, size_t b) { return lines[a].begin < lines[b].begin; });
+		for (size_t i = 0; i < byTime.size(); ++i) {
+			SingerLine const& line = lines[byTime[i]];
+			// Later lines start later still, so none clashes after the first that starts when this one has ended
+			for (size_t j = i + 1; j < byTime.size() && lines[byTime[j]].begin < line.end + margin; ++j) {
+				int const a = line.voice, b = lines[byTime[j]].voice;
+				if (a == b || !clash(line, lines[byTime[j]])) continue;
 				++clashes[static_cast<size_t>(a)][static_cast<size_t>(b)];
 				++clashes[static_cast<size_t>(b)][static_cast<size_t>(a)];
 			}
 		}
 		// How often a line of one voice directly follows a line of another
 		std::vector<std::vector<int>> turns(static_cast<size_t>(voices), std::vector<int>(static_cast<size_t>(voices), 0));
-		{
-			std::vector<size_t> byTime;
-			for (size_t i = 0; i < lines.size(); ++i) if (lines[i].voice >= 0) byTime.push_back(i);
-			std::stable_sort(byTime.begin(), byTime.end(), [&](size_t a, size_t b) { return lines[a].begin < lines[b].begin; });
-			for (size_t k = 1; k < byTime.size(); ++k) {
-				int const a = lines[byTime[k - 1]].voice, b = lines[byTime[k]].voice;
-				if (a == b) continue;
-				++turns[static_cast<size_t>(a)][static_cast<size_t>(b)];
-				++turns[static_cast<size_t>(b)][static_cast<size_t>(a)];
-			}
+		for (size_t k = 1; k < byTime.size(); ++k) {
+			int const a = lines[byTime[k - 1]].voice, b = lines[byTime[k]].voice;
+			if (a == b) continue;
+			++turns[static_cast<size_t>(a)][static_cast<size_t>(b)];
+			++turns[static_cast<size_t>(b)][static_cast<size_t>(a)];
 		}
 		std::vector<int> byCount;
 		for (int v = 0; v < voices; ++v) if (count[static_cast<size_t>(v)] > 0) byCount.push_back(v);
@@ -305,6 +305,27 @@ namespace SongParserUtil {
 			busyUntil[singer] = std::max(busyUntil[singer], line.end);
 		}
 		return targets;
+	}
+
+	void addLyricLines(VocalTrack& track, std::vector<Notes> lines, float tone) {
+		constexpr double lineGap = 0.02;  // Kept between a clipped line and the next one
+		constexpr double minDuration = 0.01;
+		std::stable_sort(lines.begin(), lines.end(), [](Notes const& a, Notes const& b) { return a.front().begin < b.front().begin; });
+		for (size_t i = 0; i < lines.size(); ++i) {
+			Notes& notes = lines[i];
+			double const next = (i + 1 < lines.size()) ? lines[i + 1].front().begin - lineGap : std::numeric_limits<double>::infinity();
+			for (auto& n: notes) {
+				if (n.begin + minDuration <= next) n.end = std::min(n.end, next);
+				n.end = std::max(n.end, n.begin + minDuration);
+			}
+			track.notes.insert(track.notes.end(), notes.begin(), notes.end());
+			Note sleep;
+			sleep.type = Note::Type::SLEEP;
+			sleep.begin = sleep.end = track.notes.back().end;
+			sleep.note = sleep.notePrev = tone;
+			track.notes.push_back(sleep);
+		}
+		track.noteMin = track.noteMax = tone;
 	}
 
 	void buildDuetTrack(Song& song) {

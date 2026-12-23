@@ -133,6 +133,11 @@ Music::Music(Game& game, Audio::Files const& files, unsigned int sr, bool previe
 : srate(sr), m_preview(preview), m_files(files), m_game(game) {
 	for (auto const& tf /* trackname-filename pair */: files) {
 		if (tf.second.empty()) continue; // Skip tracks with no filenames; FIXME: Why do we even have those here, shouldn't they be eliminated earlier?
+		// Without a separate vocals track the instrumental replaces the full mix, so a preview plays only the latter
+		if (preview && tf.first == TrackName::INSTRUMENTAL) {
+			auto const has = [&files](std::string const& name) { auto const it = files.find(name); return it != files.end() && !it->second.empty(); };
+			if (has(TrackName::BGMUSIC) && !has(TrackName::VOCAL_LEAD)) continue;
+		}
 		tracks.emplace(tf.first, std::make_unique<Track>(tf.second, sr));
 	}
 	suppressCenterChannel = config["audio/suppress_center_channel"].b();

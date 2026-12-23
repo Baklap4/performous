@@ -753,43 +753,19 @@ void SoraSongParser::soraParse(Song& song) {
 		}
 	}
 
-	// Build notes per track, in time order. A line that overlaps the next one keeps all its syllables, as in the
-	// ASS parser: the next line then shows only when this one ends, so its first syllables are not lit.
-	// Lines sung at the same moment already went to the second singer (soraSecondSinger), so this is a smaller overlap.
-	// TODO: the ASS parser has the same problem for lines of one style and could use the same approach.
+	// Lines sung at the same moment already went to the second singer (soraSecondSinger), so what still overlaps within
+	// a track is a smaller overlap; see addLyricLines().
 	auto build = [&](std::vector<SoraLine const*> const& lines, VocalTrack& track) {
-		// Notes first: jitter fixes can move a line's first syllable, so sort by the notes, not the raw stamps.
-		std::vector<std::pair<SoraLine const*, Notes>> parsed;
+		std::vector<Notes> parsed;
 		double prevEnd = std::nan("");
 		for (auto const* line: lines) {
 			Notes notes = soraLineNotes(*line, prevEnd);
 			prevEnd = std::max_element(line->segments.begin(), line->segments.end(), [](auto const& a, auto const& b) { return a.time < b.time; })->time;
-			if (!notes.empty()) parsed.emplace_back(line, std::move(notes));
+			// An open final syllable has no end in the file: guess one
+			for (auto& n: notes) if (std::isnan(n.end)) n.end = n.begin + SORA_OPEN_END;
+			if (!notes.empty()) parsed.push_back(std::move(notes));
 		}
-		std::stable_sort(parsed.begin(), parsed.end(), [](auto const& a, auto const& b) { return a.second.front().begin < b.second.front().begin; });
-		Notes& out = track.notes;
-		for (size_t i = 0; i < parsed.size(); ++i) {
-			Notes& notes = parsed[i].second;
-			double const next = (i + 1 < parsed.size()) ? parsed[i + 1].second.front().begin - SORA_LINE_GAP : std::numeric_limits<double>::infinity();
-			for (auto& n: notes) {
-				// An open final syllable has no end in the file: guess one
-				if (std::isnan(n.end)) n.end = n.begin + SORA_OPEN_END;
-				// A syllable that starts before the next line ends there, so a lingering end does not delay that line
-				if (n.begin + SORA_MIN_DURATION <= next) n.end = std::min(n.end, next);
-				n.end = std::max(n.end, n.begin + SORA_MIN_DURATION);
-			}
-			if (notes.back().begin + SORA_MIN_DURATION > next) {
-				SpdLogger::debug(LogSystem::SONGPARSER, "Soramimi: {} line at {}s overlaps the next line; it starts only when this one ends.",
-					song.filename, parsed[i].first->begin());
-			}
-			out.insert(out.end(), notes.begin(), notes.end());
-			Note sleep;
-			sleep.type = Note::Type::SLEEP;
-			sleep.begin = sleep.end = out.back().end;
-			sleep.note = sleep.notePrev = SORA_TONE;
-			out.push_back(sleep);
-		}
-		track.noteMin = track.noteMax = SORA_TONE;
+		addLyricLines(track, std::move(parsed), SORA_TONE);
 	};
 
 	song.vocalTracks.clear();

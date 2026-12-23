@@ -98,6 +98,7 @@ public:
 	std::string providedBy; ///< source of the mapped file.
 	std::string comment; ///< comment of the mapped file.
 	std::string version; ///< version of the mapped file.
+	std::string otherNames; ///< other names of the song, its artists and series, e.g. in other languages: not shown, only searched
 	using MusicFiles = std::map<std::string, fs::path>;
 	MusicFiles music; ///< music files (background, guitar, rhythm/bass, drums, vocals)
 	fs::path cover; ///< cd cover
@@ -130,11 +131,13 @@ public:
 	int randomIdx = 0; ///< sorting index used for random order
 	// Modification times when the header was parsed, for song cache invalidation (see cacheIsCurrent).
 	std::int64_t mtime = 0; ///< of the song file
-	std::int64_t folderMtime = 0; ///< of the song folder: changes when files are added, removed or renamed in it
+	std::int64_t folderMtime = 0; ///< of the song folder: changes when files are added, removed or renamed in it; see folderTime()
 	std::int64_t filesMtime = 0; ///< of the files the song refers to (audio, images, video, MIDI), combined; see filesTime()
 
 	// Functions only below this line
 	explicit Song(nlohmann::json const& song);  ///< Load header fields from a cached JSON entry (fast path; loadStatus ends up at most HEADER).
+	/// The time of a song file's folder. For kara.moe lyrics also that of the metadata, which is in other folders.
+	static std::int64_t folderTime(fs::path const& songFile);
 	nlohmann::json toCacheJson() const;  ///< The song cache entry for this song's header; Song(json) reads it back.
 	bool cacheIsCurrent() const;  ///< True if the files on disk are unchanged since the header was parsed.
 	/// One value for the modification times of the files the song refers to, which may be outside its folder (e.g.
@@ -149,6 +152,7 @@ public:
 	void insertVocalTrack(std::string vocalTrack, VocalTrack track);
 	void eraseVocalTrack(std::string vocalTrack = TrackName::VOCAL_LEAD);
 	std::string str() const;  ///< Return "title by artist" string for UI
+	std::string allTags() const;  ///< The tags, and "Duet" if the song is one
 	std::string strFull() const;  ///< Return multi-line full song info (used for searching)
 	/** Get the song status at a given timestamp **/
 	Status status(double time, ScreenSing* song);

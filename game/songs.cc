@@ -190,7 +190,7 @@ void Songs::reload_internal(fs::path const& parent, SongCache::Contents const& c
 			}
 			// Before parsing, so that a file changed during the parse is not taken as unchanged next time
 			auto const mtime = lastWriteTime(p);
-			auto const folderMtime = lastWriteTime(p.parent_path());
+			auto const folderMtime = Song::folderTime(p);
 			try { //found song file, make a new song with it.
 				auto song = std::shared_ptr<Song>{};
 				auto match = cache.songs.find(p);
@@ -250,6 +250,12 @@ void Songs::update() {
 	// A hack to move to the first song when the song screen is entered the first time
 	static bool first = true;
 	if (first) { first = false; math_cover.reset(); math_cover.setTarget(0, static_cast<std::ptrdiff_t>(size())); }
+}
+
+std::shared_ptr<Song> Songs::find(fs::path const& file) const {
+	std::shared_lock<std::shared_mutex> l(m_mutex);
+	auto const it = std::find_if(m_songs.begin(), m_songs.end(), [&](auto const& song) { return song->filename == file; });
+	return it == m_songs.end() ? nullptr : *it;
 }
 
 void Songs::setFilter(std::string const& val) {

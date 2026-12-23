@@ -15,7 +15,7 @@ namespace {
 namespace SongCache {
 
 bool Failure::isCurrent(fs::path const& file) const {
-	return mtime != 0 && mtime == lastWriteTime(file) && folderMtime == lastWriteTime(file.parent_path());
+	return mtime != 0 && mtime == lastWriteTime(file) && folderMtime == Song::folderTime(file);
 }
 
 nlohmann::json Failure::toJson(fs::path const& file) const {

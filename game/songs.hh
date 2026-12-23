@@ -59,6 +59,8 @@ class Songs {
 	Song& current();
 	/// @return current Song
 	Song const& current() const;
+	/// The song read from a file, also if the filter hides it; null if there is none
+	std::shared_ptr<Song> find(fs::path const& file) const;
 	/// filters songlist by regular expression
 	void setFilter(std::string const& regex);
 	/// Get the current song type filter number
